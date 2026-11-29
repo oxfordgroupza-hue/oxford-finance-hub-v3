@@ -1,6 +1,6 @@
 # Oxford Project Operating Standard
 
-Version: 2.0
+Version: 2.1
 Created: 2026-11-27
 
 This document defines the working method to be copied into every Oxford project repository. It is a project-management and continuity document; it must not change application behaviour, production configuration, secrets, databases, DNS, or deployment settings.
@@ -78,6 +78,23 @@ Use only these labels:
 - **NOT APPLICABLE** — the item does not apply to this project.
 
 A successful build or deployment does not, by itself, prove that the live user journey works. Distinguish build, deployment, browser behaviour, integration delivery, data persistence, and end-to-end acceptance.
+
+## Search Console reporting and SEO monitoring data integrity (mandatory)
+
+This section applies to Oxford Business Group corporate, Oxford Finance Hub, and any combined-domain Search Console monitoring or SEO Intelligence workflow.
+
+1. **Never silently exclude data.** Include all relevant Search Console observations in the section where they belong, including incomplete, unsettled, delayed, fragmented, anomalous, inconsistent, partial, or otherwise questionable data. Do not omit newer dates merely because they may be incomplete.
+2. Preserve the requested reporting windows and comparisons. Report the complete requested window and label each date or aggregate as settled, provisional/incomplete, delayed, fragmented, missing, or invalid as applicable. If a comparison is not like-for-like, show the available values and explain the limitation; do not silently shorten or replace the window.
+3. Distinguish explicitly between: (a) true zero performance; (b) missing/unavailable data; (c) incomplete or delayed reporting; (d) privacy-filtered/hidden query rows; (e) unconfigured or unavailable trackers; (f) collection/API/query errors; and (g) a valid empty result. These states are not interchangeable.
+4. Respect Search Console's typical reporting latency (often approximately 2–3 days, which can vary). Treat recent dates as provisional where appropriate, but still display them. Never infer zero from a date that has not finished processing.
+5. For each URL-prefix property and the sc-domain portfolio cross-check, retain property scope and search intent separately. Do not add domain-property totals to URL-prefix totals as if they were independent traffic.
+6. Daily monitoring must inspect clicks and impressions over the latest 28 days, sustained changes over 60 days, the latest 7 settled days versus the preceding 7 settled days, and lost tracked URLs wherever a tracker exists. Show provisional daily observations alongside settled observations, clearly labelled.
+7. When a meaningful signal fires, cross-check confirmed Google Search ranking updates and relevant technical/site changes before attributing cause. Do not claim an algorithm impact from temporal coincidence alone.
+8. Query/page change classifications (new, lost, improved, declined) must use comparable periods and state the comparison basis. If the prior period has no data or insufficient observations, label classifications as unassessable rather than manufacturing zero changes.
+9. Indexing and sitemap reporting must distinguish tracker coverage from Google's indexed counts, sitemap submitted/discovered counts, sitemap download status, and URL performance. Null/unavailable fields must not be reported as zero.
+10. Every SEO report must finish with an evidence-based technical assessment: what is established, what remains uncertain, plausible causes ranked by evidence, the recommended development/debugging fix, and explicit verification/acceptance criteria. Recommendations must be practical and free where possible; do not recommend paid SEO tools, artificial traffic, spam backlinks, or bulk low-quality content.
+11. Search Console and SEO monitoring tasks are read-only unless the user separately authorises a specific change. Do not change site content, submit sitemaps, request indexing, alter Search Console settings, create annotations, or publish material under a read-only instruction.
+12. Record the extraction timestamp, timezone, exact property, dimensions, filters, date windows, row limits/pagination status, and data completeness where the integration permits. Preserve raw response or query evidence so future comparisons can be reproduced.
 
 ## Change safety
 
