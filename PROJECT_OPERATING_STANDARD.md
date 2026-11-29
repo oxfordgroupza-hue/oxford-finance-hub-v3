@@ -31,6 +31,36 @@ Prevent project confusion, repeated work, unsupported claims, accidental product
 - Oxford Payload CMS: Cloudflare Workers/OpenNext with D1/R2 is the documented target. No Cloudflare resources or production deployment are confirmed; Free-plan compatibility and staging workflows must be proven first.
 - Other Oxford projects: apply this policy after discovering their actual repositories, services and requirements. Do not invent deployment status.
 
+
+## Account-wide applicability and repository propagation (mandatory)
+
+This operating standard is the controlling Oxford-wide project governance baseline for the entire GitHub account owned by `oxfordgroupza-hue`. It applies to every repository that has a material relationship or relevance to Oxford Business Group, Oxford Finance Hub, or an Oxford project, including:
+
+1. All existing, legacy, archived, inactive, current and future Oxford repositories, regardless of when they were created.
+2. Repositories that support, depend on, integrate with, deploy, document, test, or otherwise materially relate to another Oxford project.
+3. Every newly created Oxford repository as soon as it is detected by the account's repository inventory/automation.
+
+### Master standard and project-specific copies
+
+- The canonical master copy is `PROJECT_OPERATING_STANDARD.md` in `oxfordgroupza-hue/oxford-finance-hub-v3`. Changes to the master must be reviewed for their effect on every relevant repository.
+- Each relevant repository must contain its own `PROJECT_OPERATING_STANDARD.md` copy, or an explicit pointer to the canonical master plus a locally retained project-specific applicability record where repository policy or tooling makes a full copy unsuitable.
+- Propagation must preserve the full common requirements while adapting only project-specific references, status, architecture, deployment facts, and instructions. Never copy another project's URLs, branches, commits, secrets, tests, architecture, or state into a different repository.
+- Existing repositories must be inventoried and reconciled, including legacy repositories. Missing copies, stale versions, inaccessible repositories, archived repositories, and propagation failures must be reported explicitly; do not silently mark them compliant.
+- A new repository must receive the current standard and a project-specific `PROJECT_STATE.md` bootstrap before substantive project work or deployment instructions begin. The state file must be populated only with verified facts; unknown values remain PENDING or BLOCKED as appropriate.
+
+### Required automatic detection and propagation
+
+- Repository discovery and standard propagation are intended to be automatic across the `oxfordgroupza-hue` GitHub account. The preferred implementation is a GitHub App/webhook event delivered to an Oxford-controlled Cloudflare Worker, with the minimum repository permissions needed to detect repository creation and create a reviewable documentation change. Do not introduce GitHub Actions as the propagation engine where a Cloudflare-native implementation is suitable.
+- On repository creation, the automation must identify whether the repository is Oxford-related, create a project-specific copy of the current standard and a truthful initial `PROJECT_STATE.md`, and open a reviewable pull request or equivalent change for that repository. It must not silently merge, deploy, alter application code, change secrets, or modify production.
+- The automation must also support a full account inventory/reconciliation so that repositories created before installation, missed events, and drift are detected. A webhook alone is not proof that all repositories have been covered.
+- Use idempotent updates: do not overwrite local project-specific additions, existing state, or unrelated user changes. Detect divergence, preserve it, and open a review item rather than destructively replacing files.
+- Record the canonical standard version, source commit, target repository, target branch, resulting commit/PR, timestamp, and propagation status. Never record secret values.
+- **Automation status must be reported honestly.** This policy defines the required behaviour; it does not itself install a GitHub App, create a Cloudflare Worker, grant repository permissions, or prove that propagation is active. Until the automation is implemented and its repository-creation and reconciliation tests pass, mark automatic propagation as PENDING and manually reconcile detected repositories through reviewable changes.
+
+### Account-wide session rule
+
+At the start of every Oxford-related task or continuation, consult this standard and the relevant repository's own `PROJECT_STATE.md`. Identify the repository and project-specific relevance first. Apply the common controls consistently, then apply the project's own verified architecture, constraints, and state. In responses and deliverables, identify the standard version used and disclose any material check that could not be completed. Do not claim that the standard was consulted if it was not actually inspected during the task.
+
 ## Source-of-truth order
 
 When information conflicts, use this order:
