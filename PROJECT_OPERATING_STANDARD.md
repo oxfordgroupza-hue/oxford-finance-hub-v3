@@ -1,6 +1,6 @@
 # Oxford Project Operating Standard
 
-Version: 2.1
+Version: 2.2
 Created: 2026-11-27
 
 This document defines the working method to be copied into every Oxford project repository. It is a project-management and continuity document; it must not change application behaviour, production configuration, secrets, databases, DNS, or deployment settings.
