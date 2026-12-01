@@ -31,6 +31,7 @@ import { withoutApplicantPii } from './applicant-pii-sanitization'
 import { calculateFinanceAmount } from './fee-calculation'
 import { getDocumentChecklist } from './finance-config'
 import { generateApplicationPack } from './pdf-pack-actions'
+import { finalizeDraftApplicationDocuments } from './cloudflare-document-api'
 import { decryptApplicantData, encryptApplicantData, fingerprintIdentityNumber } from './pii-crypto.server'
 
 const submissionInput = z.object({
@@ -314,6 +315,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
           return {
             reference: String(existingOperation.resultMetadata.reference),
             applicationId: String(existingOperation.resultMetadata.applicationId),
+            customerId: customer.id,
             duplicate: true,
           }
         }
@@ -339,6 +341,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
           return {
             reference: String(completed.resultMetadata.reference),
             applicationId: String(completed.resultMetadata.applicationId),
+            customerId: customer.id,
             duplicate: true,
           }
         }
@@ -599,8 +602,50 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
         resultMetadata: { applicationId: application.id, reference },
       }).where(eq(integrationOperations.id, operation.id))
 
-      return { reference, applicationId: application.id, duplicate: false }
+      return { reference, applicationId: application.id, customerId: customer.id, duplicate: false }
     })
+    let documentFinalization = { finalized: 0, pending: 0, cleanupPending: 0 }
+    if (data.draftId && submission.customerId) {
+      try {
+        documentFinalization = await finalizeDraftApplicationDocuments({
+          applicationId: submission.applicationId,
+          customerId: submission.customerId,
+          draftId: data.draftId,
+        })
+      } catch {
+        documentFinalization = { finalized: 0, pending: 1, cleanupPending: 0 }
+      }
+      await db.update(integrationOperations).set({
+        resultMetadata: {
+          applicationId: submission.applicationId,
+          reference: submission.reference,
+          documentFinalization,
+        },
+      }).where(eq(integrationOperations.idempotencyKey, data.idempotencyKey)).catch(() => undefined)
+      if (documentFinalization.pending > 0 || documentFinalization.cleanupPending > 0) {
+        await db.insert(auditEvents).values({
+          actorUserId: submissionSession.user.id,
+          event: 'application.document_finalization_pending',
+          resource: 'finance_application',
+          resourceId: submission.applicationId,
+          details: {
+            reference: submission.reference,
+            sourceDraftId: data.draftId,
+            pendingCount: documentFinalization.pending,
+            cleanupPendingCount: documentFinalization.cleanupPending,
+            retryRequired: true,
+          },
+        }).catch(() => undefined)
+      } else if (documentFinalization.finalized > 0) {
+        await db.insert(auditEvents).values({
+          actorUserId: submissionSession.user.id,
+          event: 'application.draft_documents_finalized',
+          resource: 'finance_application',
+          resourceId: submission.applicationId,
+          details: { reference: submission.reference, finalizedCount: documentFinalization.finalized },
+        }).catch(() => undefined)
+      }
+    }
     let packGenerated = false
     try {
       await generateApplicationPack({ data: { applicationId: submission.applicationId } })
@@ -614,7 +659,13 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
         details: { reference: submission.reference, retryRequired: true },
       }).catch(() => undefined)
     }
-    return { ...submission, packGenerated }
+    return {
+      reference: submission.reference,
+      applicationId: submission.applicationId,
+      duplicate: submission.duplicate,
+      packGenerated,
+      documentFinalizationPending: documentFinalization.pending > 0 || documentFinalization.cleanupPending > 0,
+    }
   })
 
 /** Return only the authenticated customer's own application summaries. */
