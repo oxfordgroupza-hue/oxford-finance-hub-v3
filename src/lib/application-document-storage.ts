@@ -75,3 +75,43 @@ export function applicationDocumentStoragePath(input: {
   const safeFileName = sanitizeStorageFolderName(input.fileName).replace(/\s/g, '-')
   return `${applicantStoragePrefix(input)}/${folder}/${safeFileName}`
 }
+
+
+/** Only allow a saved draft's own private storage namespace to be finalised. */
+export function isOwnedDraftDocumentStoragePath(path: string, customerId: string, draftId: string): boolean {
+  const prefix = `drafts/${customerId}/${draftId}/`
+  if (!path.startsWith(prefix) || path.length <= prefix.length) return false
+  return !path.split('/').some((segment) => segment === '.' || segment === '..')
+}
+
+/** Build a stable final path so interrupted copies can be safely retried. */
+export function draftDocumentFinalizationPath(input: {
+  applicantType: ApplicantStorageType
+  applicantName: string
+  applicationReference: string
+  documentType: string
+  mimeType: string
+  checksum: string
+}): string {
+  if (!/^[a-zA-Z0-9_-]{1,40}$/.test(input.documentType)) {
+    throw new Error('A valid document type is required for storage finalisation.')
+  }
+  if (!/^[a-f0-9]{64}$/i.test(input.checksum)) {
+    throw new Error('A valid document checksum is required for storage finalisation.')
+  }
+  const extension = input.mimeType === 'application/pdf'
+    ? 'pdf'
+    : input.mimeType === 'image/jpeg'
+      ? 'jpg'
+      : input.mimeType === 'image/png'
+        ? 'png'
+        : null
+  if (!extension) throw new Error('The document type is not approved for private storage.')
+  return applicationDocumentStoragePath({
+    applicantType: input.applicantType,
+    applicantName: input.applicantName,
+    applicationReference: input.applicationReference,
+    documentType: input.documentType,
+    fileName: `${input.documentType}-${input.checksum.slice(0, 24)}.${extension}`,
+  })
+}
