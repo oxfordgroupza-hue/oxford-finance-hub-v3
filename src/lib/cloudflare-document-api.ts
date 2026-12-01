@@ -23,6 +23,7 @@ import { evaluateEffectivePermissions } from '../../src/lib/access-control'
 import { isPartnerDocumentTypeAllowed } from '../../src/lib/partner-document-permissions'
 import { requiredDocumentUploadPermission } from '../../src/lib/document-upload-authorization'
 import { applicationDocumentStoragePath, draftDocumentFinalizationPath, isOwnedDraftDocumentStoragePath } from '../../src/lib/application-document-storage'
+import { finalizeDraftDocumentStorage } from '../../src/lib/application-document-finalization'
 import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
@@ -351,51 +352,51 @@ export async function finalizeDraftApplicationDocuments(input: {
     }
 
     try {
-      let destinationInfo = await storageObjectInfo(destinationPath)
-      if (!destinationInfo) {
-        const sourceInfo = await storageObjectInfo(sourcePath)
-        assertStorageObjectMatches(sourceInfo, row.sizeBytes, row.mimeType)
-        const { bucket } = storageConfig()
-        await storage('object/copy', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            bucketId: bucket,
-            sourceKey: sourcePath,
-            destinationKey: destinationPath,
-            copyMetadata: true,
-          }),
-        })
-        destinationInfo = await storageObjectInfo(destinationPath)
-      }
-      assertStorageObjectMatches(destinationInfo, row.sizeBytes, row.mimeType)
-
-      if (currentPath !== destinationPath) {
-        const finalMetadata = {
-          ...metadata,
-          sourceDraftId: input.draftId,
-          sourceStoragePath: sourcePath,
-          finalizationStatus: 'finalized',
-          finalizedAt: new Date().toISOString(),
-          sourceCleanupPending: true,
-        }
-        const [updated] = await db.update(applicationDocuments).set({
-          storagePath: destinationPath,
-          metadata: finalMetadata,
-        }).where(and(
-          eq(applicationDocuments.id, row.id),
-          eq(applicationDocuments.storagePath, currentPath),
-        )).returning({ id: applicationDocuments.id })
-        if (!updated) {
-          const [latest] = await db.select({ storagePath: applicationDocuments.storagePath })
-            .from(applicationDocuments).where(eq(applicationDocuments.id, row.id)).limit(1)
-          if (latest?.storagePath !== destinationPath) throw new Error('Document metadata changed during finalisation.')
-        }
-      }
-
-      if (sourcePath !== destinationPath) {
-        try {
-          await deleteStorageObject(sourcePath)
+      const result = await finalizeDraftDocumentStorage({
+        sourcePath,
+        destinationPath,
+        expectedSize: row.sizeBytes,
+        expectedMimeType: row.mimeType,
+      }, {
+        head: storageObjectInfo,
+        copy: async (fromPath, toPath) => {
+          const { bucket } = storageConfig()
+          await storage('object/copy', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              bucketId: bucket,
+              sourceKey: fromPath,
+              destinationKey: toPath,
+              copyMetadata: true,
+            }),
+          })
+        },
+        updateDatabasePath: async (fromPath, toPath) => {
+          if (currentPath === toPath) return
+          const finalMetadata = {
+            ...metadata,
+            sourceDraftId: input.draftId,
+            sourceStoragePath: fromPath,
+            finalizationStatus: 'finalized',
+            finalizedAt: new Date().toISOString(),
+            sourceCleanupPending: true,
+          }
+          const [updated] = await db.update(applicationDocuments).set({
+            storagePath: toPath,
+            metadata: finalMetadata,
+          }).where(and(
+            eq(applicationDocuments.id, row.id),
+            eq(applicationDocuments.storagePath, currentPath),
+          )).returning({ id: applicationDocuments.id })
+          if (!updated) {
+            const [latest] = await db.select({ storagePath: applicationDocuments.storagePath })
+              .from(applicationDocuments).where(eq(applicationDocuments.id, row.id)).limit(1)
+            if (latest?.storagePath !== toPath) throw new Error('Document metadata changed during finalisation.')
+          }
+        },
+        deleteSource: async (fromPath) => {
+          await deleteStorageObject(fromPath)
           const [latest] = await db.select({ metadata: applicationDocuments.metadata })
             .from(applicationDocuments).where(eq(applicationDocuments.id, row.id)).limit(1)
           const latestMetadata = (latest?.metadata ?? metadata) as Record<string, unknown>
@@ -406,10 +407,9 @@ export async function finalizeDraftApplicationDocuments(input: {
               sourceCleanupCompletedAt: new Date().toISOString(),
             },
           }).where(eq(applicationDocuments.id, row.id))
-        } catch {
-          cleanupPending += 1
-        }
-      }
+        },
+      })
+      if (result.cleanupPending) cleanupPending += 1
       finalized += 1
     } catch {
       pending += 1
