@@ -14,6 +14,7 @@ export function expectedDocumentBucketFileSizeForContext(context: string | undef
 }
 export const MAX_BUCKET_FILE_BYTES = 10 * 1024 * 1024
 export const MAX_PREVIEW_BUCKET_FILE_BYTES = 4 * 1024 * 1024
+export const MAX_PREVIEW_BUCKET_FILE_BYTES = 4 * 1024 * 1024
 export const ALLOWED_DOCUMENT_STORAGE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const
 
 export type StorageBucketDetails = {
