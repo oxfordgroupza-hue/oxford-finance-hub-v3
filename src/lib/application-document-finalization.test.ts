@@ -77,3 +77,23 @@ describe('idempotent draft document finalisation', () => {
     expect(deps.deleteSource).not.toHaveBeenCalled()
   })
 })
+
+import { describe, expect, it } from 'vitest'
+import { parseStorageObjectInfo } from './application-document-finalization'
+
+describe('Supabase Storage object info parsing', () => {
+  it('parses top-level size and mimetype fields', () => {
+    expect(parseStorageObjectInfo({ size: 1234, mimetype: 'application/pdf' })).toEqual({ size: 1234, contentType: 'application/pdf' })
+  })
+
+  it('accepts metadata-wrapped fields and normalises content type parameters', () => {
+    expect(parseStorageObjectInfo({ metadata: { size: '2048', mimetype: 'image/jpeg; charset=binary' } })).toEqual({ size: 2048, contentType: 'image/jpeg' })
+  })
+
+  it('rejects missing or invalid size and content type', () => {
+    expect(parseStorageObjectInfo(null)).toBeNull()
+    expect(parseStorageObjectInfo({ size: 0, mimetype: 'application/pdf' })).toBeNull()
+    expect(parseStorageObjectInfo({ size: 10 })).toBeNull()
+    expect(parseStorageObjectInfo({ size: 'not-a-number', mimetype: 'image/png' })).toBeNull()
+  })
+})
