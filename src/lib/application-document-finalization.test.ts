@@ -22,9 +22,10 @@ function dependencies(overrides: Partial<DraftDocumentFinalizationDependencies> 
 describe('idempotent draft document finalisation', () => {
   it('copies and verifies the destination before committing the path and deleting the source', async () => {
     const events: string[] = []
+    let destinationExists = false
     const deps = dependencies({
-      head: vi.fn(async (path: string) => { events.push(`head:${path}`); return path === input.sourcePath ? verified : verified }),
-      copy: vi.fn(async () => { events.push('copy') }),
+      head: vi.fn(async (path: string) => { events.push(`head:${path}`); return path === input.sourcePath ? verified : destinationExists ? verified : null }),
+      copy: vi.fn(async () => { events.push('copy'); destinationExists = true }),
       updateDatabasePath: vi.fn(async () => { events.push('database') }),
       deleteSource: vi.fn(async () => { events.push('delete') }),
     })
@@ -42,8 +43,13 @@ describe('idempotent draft document finalisation', () => {
     expect(deps.deleteSource).toHaveBeenCalledOnce()
   })
 
-  it('does not delete the source when the database update fails, and supports retry', async () => {
-    const deps = dependencies({ head: vi.fn(async () => verified), updateDatabasePath: vi.fn().mockRejectedValueOnce(new Error('database unavailable')) })
+  it('recovers after copy succeeds but the database update fails', async () => {
+    let destinationExists = false
+    const deps = dependencies({
+      head: vi.fn(async (path: string) => path === input.sourcePath ? verified : destinationExists ? verified : null),
+      copy: vi.fn(async () => { destinationExists = true }),
+      updateDatabasePath: vi.fn().mockRejectedValueOnce(new Error('database unavailable')),
+    })
     await expect(finalizeDraftDocumentStorage(input, deps)).rejects.toThrow('database unavailable')
     expect(deps.deleteSource).not.toHaveBeenCalled()
     await expect(finalizeDraftDocumentStorage(input, deps)).resolves.toEqual({ finalized: true, cleanupPending: false })
