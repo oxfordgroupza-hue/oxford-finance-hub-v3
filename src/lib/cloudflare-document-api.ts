@@ -23,7 +23,7 @@ import { evaluateEffectivePermissions } from '../../src/lib/access-control'
 import { isPartnerDocumentTypeAllowed } from '../../src/lib/partner-document-permissions'
 import { requiredDocumentUploadPermission } from '../../src/lib/document-upload-authorization'
 import { applicationDocumentStoragePath, draftDocumentFinalizationPath, isOwnedDraftDocumentStoragePath } from '../../src/lib/application-document-storage'
-import { finalizeDraftDocumentStorage } from '../../src/lib/application-document-finalization'
+import { finalizeDraftDocumentStorage, parseStorageObjectInfo } from '../../src/lib/application-document-finalization'
 import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
@@ -235,18 +235,14 @@ function storageObjectPath(path: string) {
 }
 
 async function storageObjectInfo(path: string): Promise<{ size: number; contentType: string } | null> {
-  const { url, key, bucket } = storageConfig()
-  const response = await fetch(`${url}/storage/v1/object/info/${encodeURIComponent(bucket)}/${storageObjectPath(path)}`, {
-    method: 'HEAD',
-    headers: { apikey: key },
-    cache: 'no-store',
-  })
-  if (response.status === 404) return null
-  if (!response.ok) throw new HttpError(`Private storage verification failed (${response.status}).`, 502)
-  const size = Number(response.headers.get('content-length'))
-  const contentType = (response.headers.get('content-type') || '').split(';')[0].trim()
-  if (!Number.isSafeInteger(size) || size < 1) throw new HttpError('The stored document size could not be verified.', 502)
-  return { size, contentType }
+  const { bucket } = storageConfig()
+  try {
+    const result = await storage('object/info/' + encodeURIComponent(bucket) + '/' + storageObjectPath(path), { method: 'GET' })
+    return parseStorageObjectInfo(result)
+  } catch (error) {
+    if (error instanceof HttpError && error.message.includes('(404)')) return null
+    throw error
+  }
 }
 
 function assertStorageObjectMatches(
@@ -368,7 +364,6 @@ export async function finalizeDraftApplicationDocuments(input: {
               bucketId: bucket,
               sourceKey: fromPath,
               destinationKey: toPath,
-              copyMetadata: true,
             }),
           })
         },
