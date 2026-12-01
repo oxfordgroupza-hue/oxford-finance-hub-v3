@@ -624,7 +624,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
       }).where(eq(integrationOperations.idempotencyKey, data.idempotencyKey)).catch(() => undefined)
       if (documentFinalization.pending > 0 || documentFinalization.cleanupPending > 0) {
         await db.insert(auditEvents).values({
-          actorUserId: submissionSession.user.id,
+          actorUserId: identity.id,
           event: 'application.document_finalization_pending',
           resource: 'finance_application',
           resourceId: submission.applicationId,
@@ -638,7 +638,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
         }).catch(() => undefined)
       } else if (documentFinalization.finalized > 0) {
         await db.insert(auditEvents).values({
-          actorUserId: submissionSession.user.id,
+          actorUserId: identity.id,
           event: 'application.draft_documents_finalized',
           resource: 'finance_application',
           resourceId: submission.applicationId,
@@ -652,7 +652,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
       packGenerated = true
     } catch {
       await db.insert(auditEvents).values({
-        actorUserId: submissionSession.user.id,
+        actorUserId: identity.id,
         event: 'application.pack_generation_pending',
         resource: 'finance_application',
         resourceId: submission.applicationId,
