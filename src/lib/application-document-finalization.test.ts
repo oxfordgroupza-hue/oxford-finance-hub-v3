@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { finalizeDraftDocumentStorage, type DraftDocumentFinalizationDependencies } from './application-document-finalization'
+import { finalizeDraftDocumentStorage, parseStorageObjectInfo, type DraftDocumentFinalizationDependencies } from './application-document-finalization'
 
 const input = {
   sourcePath: 'drafts/customer-1/draft-1/id-a1.pdf',
@@ -78,8 +78,6 @@ describe('idempotent draft document finalisation', () => {
   })
 })
 
-import { describe, expect, it } from 'vitest'
-import { parseStorageObjectInfo } from './application-document-finalization'
 
 describe('Supabase Storage object info parsing', () => {
   it('parses top-level size and mimetype fields', () => {
