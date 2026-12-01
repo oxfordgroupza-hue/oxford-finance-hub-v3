@@ -6,7 +6,14 @@ export function expectedDocumentBucketForContext(context: string | undefined): s
   if (context === 'cloudflare-preview') return EXPECTED_PREVIEW_DOCUMENT_BUCKET
   return null
 }
+
+export function expectedDocumentBucketFileSizeForContext(context: string | undefined): number | null {
+  if (context === 'cloudflare-production') return MAX_BUCKET_FILE_BYTES
+  if (context === 'cloudflare-preview') return MAX_PREVIEW_BUCKET_FILE_BYTES
+  return null
+}
 export const MAX_BUCKET_FILE_BYTES = 10 * 1024 * 1024
+export const MAX_PREVIEW_BUCKET_FILE_BYTES = 4 * 1024 * 1024
 export const ALLOWED_DOCUMENT_STORAGE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const
 
 export type StorageBucketDetails = {
@@ -16,11 +23,11 @@ export type StorageBucketDetails = {
   allowed_mime_types?: unknown
 }
 
-export function isStorageBucketVerified(details: StorageBucketDetails, expectedBucket = EXPECTED_DOCUMENT_BUCKET): boolean {
+export function isStorageBucketVerified(details: StorageBucketDetails, expectedBucket = EXPECTED_DOCUMENT_BUCKET, expectedFileSizeLimit = MAX_BUCKET_FILE_BYTES): boolean {
   const allowedTypes = Array.isArray(details.allowed_mime_types) ? details.allowed_mime_types : []
   return details.id === expectedBucket &&
     details.public === false &&
-    Number(details.file_size_limit) === MAX_BUCKET_FILE_BYTES &&
+    Number(details.file_size_limit) === expectedFileSizeLimit &&
     ALLOWED_DOCUMENT_STORAGE_TYPES.length === allowedTypes.length &&
     ALLOWED_DOCUMENT_STORAGE_TYPES.every((type) => allowedTypes.includes(type))
 }
