@@ -4,12 +4,14 @@ import {
   EXPECTED_DOCUMENT_BUCKET,
   EXPECTED_PREVIEW_DOCUMENT_BUCKET,
   expectedDocumentBucketForContext,
+  expectedDocumentBucketFileSizeForContext,
   isApprovedDeployPreviewRequest,
   isApprovedCloudflarePreviewRequest,
   isApprovedCloudflareProductionRequest,
   isApprovedCloudflareRuntimeRequest,
   isStorageBucketVerified,
   MAX_BUCKET_FILE_BYTES,
+  MAX_PREVIEW_BUCKET_FILE_BYTES,
 } from './document-storage-security'
 
 const validBucket = {
@@ -29,7 +31,8 @@ const previewUrl = 'https://deploy-preview-27--oxford-finance-hub-v3.netlify.app
 describe('environment-specific private document buckets', () => {
   it('selects the isolated preview bucket only for Cloudflare Preview', () => {
     expect(expectedDocumentBucketForContext('cloudflare-preview')).toBe(EXPECTED_PREVIEW_DOCUMENT_BUCKET)
-    expect(isStorageBucketVerified({ ...validBucket, id: EXPECTED_PREVIEW_DOCUMENT_BUCKET }, EXPECTED_PREVIEW_DOCUMENT_BUCKET)).toBe(true)
+    expect(expectedDocumentBucketFileSizeForContext('cloudflare-preview')).toBe(MAX_PREVIEW_BUCKET_FILE_BYTES)
+    expect(isStorageBucketVerified({ ...validBucket, id: EXPECTED_PREVIEW_DOCUMENT_BUCKET, file_size_limit: MAX_PREVIEW_BUCKET_FILE_BYTES }, EXPECTED_PREVIEW_DOCUMENT_BUCKET, MAX_PREVIEW_BUCKET_FILE_BYTES)).toBe(true)
   })
 
   it('selects the customer bucket only for Cloudflare Production', () => {
