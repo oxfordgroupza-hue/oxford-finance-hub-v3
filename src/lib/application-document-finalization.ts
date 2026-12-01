@@ -3,6 +3,16 @@ export interface VerifiedPrivateStorageObject {
   contentType: string
 }
 
+export function parseStorageObjectInfo(value: unknown): VerifiedPrivateStorageObject | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata as Record<string, unknown> : {}
+  const size = Number(record.size ?? metadata.size)
+  const contentType = String(record.mimetype ?? record.contentType ?? record.content_type ?? metadata.mimetype ?? metadata.contentType ?? metadata.content_type ?? '').split(';')[0].trim()
+  if (!Number.isSafeInteger(size) || size < 1 || !contentType) return null
+  return { size, contentType }
+}
+
 export interface DraftDocumentFinalizationInput {
   sourcePath: string
   destinationPath: string
