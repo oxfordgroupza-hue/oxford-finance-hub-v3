@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   applicantStoragePrefix,
+  draftDocumentFinalizationPath,
+  isOwnedDraftDocumentStoragePath,
   applicationDocumentStoragePath,
   documentStorageCategory,
   BUSINESS_DOCUMENT_FOLDERS,
