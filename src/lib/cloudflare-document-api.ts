@@ -22,11 +22,11 @@ import {
 import { evaluateEffectivePermissions } from '../../src/lib/access-control'
 import { isPartnerDocumentTypeAllowed } from '../../src/lib/partner-document-permissions'
 import { requiredDocumentUploadPermission } from '../../src/lib/document-upload-authorization'
-import { applicationDocumentStoragePath } from '../../src/lib/application-document-storage'
+import { applicationDocumentStoragePath, draftDocumentFinalizationPath, isOwnedDraftDocumentStoragePath } from '../../src/lib/application-document-storage'
 import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
-import { isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
+import { expectedDocumentBucketForContext, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
 import { hashOpaqueToken } from '../../src/lib/cloudflare-auth-crypto'
 import { getServerEnv } from './server-runtime-env'
 
@@ -68,8 +68,9 @@ function storageConfig() {
   const url = getServerEnv('SUPABASE_URL')
   const key = supabaseSecretKey()
   const bucket = getServerEnv('SUPABASE_BUCKET')
-  if (!url || !key || !bucket) throw new HttpError('Private document storage is not configured.', 503)
-  if (bucket !== 'oxford-customer-documents') throw new HttpError('The configured document bucket is not approved.', 503)
+  const expectedBucket = expectedDocumentBucketForContext(getServerEnv('CONTEXT'))
+  if (!url || !key || !bucket || !expectedBucket) throw new HttpError('Private document storage is not configured for this environment.', 503)
+  if (bucket !== expectedBucket) throw new HttpError('The configured document bucket is not approved for this environment.', 503)
   return { url: url.replace(/\/$/, ''), key, bucket }
 }
 
@@ -224,11 +225,197 @@ async function applicationAccess(applicationId: string, account: Awaited<ReturnT
 async function verifyStorageBucket() {
   const { bucket } = storageConfig()
   const details = await storage(`bucket/${encodeURIComponent(bucket)}`) as Row
-  return isStorageBucketVerified(details)
+  return isStorageBucketVerified(details, bucket)
 }
 
 function storageObjectPath(path: string) {
   return path.split('/').map(encodeURIComponent).join('/')
+}
+
+async function storageObjectInfo(path: string): Promise<{ size: number; contentType: string } | null> {
+  const { url, key, bucket } = storageConfig()
+  const response = await fetch(`${url}/storage/v1/object/info/${encodeURIComponent(bucket)}/${storageObjectPath(path)}`, {
+    method: 'HEAD',
+    headers: { apikey: key },
+    cache: 'no-store',
+  })
+  if (response.status === 404) return null
+  if (!response.ok) throw new HttpError(`Private storage verification failed (${response.status}).`, 502)
+  const size = Number(response.headers.get('content-length'))
+  const contentType = (response.headers.get('content-type') || '').split(';')[0].trim()
+  if (!Number.isSafeInteger(size) || size < 1) throw new HttpError('The stored document size could not be verified.', 502)
+  return { size, contentType }
+}
+
+function assertStorageObjectMatches(
+  object: { size: number; contentType: string } | null,
+  expectedSize: number,
+  expectedMimeType: string,
+) {
+  if (!object || object.size !== expectedSize || (object.contentType && object.contentType !== expectedMimeType)) {
+    throw new HttpError('The final private document could not be verified.', 502)
+  }
+}
+
+async function deleteStorageObject(path: string) {
+  const { bucket } = storageConfig()
+  try {
+    await storage(`object/${encodeURIComponent(bucket)}/${storageObjectPath(path)}`, { method: 'DELETE' })
+  } catch (error) {
+    if (error instanceof HttpError && error.message.includes('(404)')) return
+    throw error
+  }
+}
+
+/**
+ * Idempotently finalise draft uploads into the permanent applicant/reference folder.
+ * The database path is changed only after the destination exists and its size/type
+ * have been verified. The source is deleted only after that database update commits.
+ */
+export async function finalizeDraftApplicationDocuments(input: {
+  applicationId: string
+  customerId: string
+  draftId: string
+}): Promise<{ finalized: number; pending: number; cleanupPending: number }> {
+  const [application] = await db.select({
+    id: financeApplications.id,
+    reference: financeApplications.reference,
+    applicantType: financeApplications.applicantType,
+    customerId: financeApplications.customerId,
+    profile: customers.profile,
+    firstName: customers.firstName,
+    lastName: customers.lastName,
+    businessName: customers.businessName,
+  }).from(financeApplications)
+    .innerJoin(customers, eq(financeApplications.customerId, customers.id))
+    .where(and(eq(financeApplications.id, input.applicationId), eq(financeApplications.customerId, input.customerId)))
+    .limit(1)
+  if (!application) throw new HttpError('Application not found for document finalisation.', 404)
+
+  const profile = (application.profile ?? {}) as Row
+  const pii = typeof profile.piiCiphertext === 'string' ? decryptApplicantData(profile.piiCiphertext) : {}
+  const applicantName = application.applicantType === 'business'
+    ? String(pii.businessName || application.businessName || pii.contactName || 'Business Applicant')
+    : [pii.firstName ?? application.firstName, pii.lastName ?? application.lastName]
+        .filter((part) => typeof part === 'string' && part.trim().length > 0)
+        .join(' ') || String(pii.contactName || 'Applicant')
+
+  const rows = await db.select({
+    id: applicationDocuments.id,
+    storagePath: applicationDocuments.storagePath,
+    documentType: applicationDocuments.documentType,
+    mimeType: applicationDocuments.mimeType,
+    sizeBytes: applicationDocuments.sizeBytes,
+    checksum: applicationDocuments.checksum,
+    metadata: applicationDocuments.metadata,
+  }).from(applicationDocuments).where(and(
+    eq(applicationDocuments.applicationId, input.applicationId),
+    eq(applicationDocuments.customerId, input.customerId),
+  ))
+
+  let finalized = 0
+  let pending = 0
+  let cleanupPending = 0
+
+  for (const row of rows) {
+    const metadata = (row.metadata ?? {}) as Record<string, unknown>
+    if (metadata.sourceDraftId !== input.draftId) continue
+    const currentPath = row.storagePath
+    if (!currentPath) {
+      pending += 1
+      continue
+    }
+
+    const sourcePath = typeof metadata.sourceStoragePath === 'string' ? metadata.sourceStoragePath : currentPath
+    if (!isOwnedDraftDocumentStoragePath(sourcePath, input.customerId, input.draftId)) {
+      pending += 1
+      continue
+    }
+
+    let destinationPath = currentPath
+    if (isOwnedDraftDocumentStoragePath(currentPath, input.customerId, input.draftId)) {
+      try {
+        destinationPath = draftDocumentFinalizationPath({
+          applicantType: application.applicantType as 'individual' | 'business',
+          applicantName,
+          applicationReference: application.reference,
+          documentType: row.documentType,
+          mimeType: row.mimeType,
+          checksum: row.checksum || '',
+        })
+      } catch {
+        pending += 1
+        continue
+      }
+    }
+
+    try {
+      let destinationInfo = await storageObjectInfo(destinationPath)
+      if (!destinationInfo) {
+        const sourceInfo = await storageObjectInfo(sourcePath)
+        assertStorageObjectMatches(sourceInfo, row.sizeBytes, row.mimeType)
+        const { bucket } = storageConfig()
+        await storage('object/copy', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            bucketId: bucket,
+            sourceKey: sourcePath,
+            destinationKey: destinationPath,
+            copyMetadata: true,
+          }),
+        })
+        destinationInfo = await storageObjectInfo(destinationPath)
+      }
+      assertStorageObjectMatches(destinationInfo, row.sizeBytes, row.mimeType)
+
+      if (currentPath !== destinationPath) {
+        const finalMetadata = {
+          ...metadata,
+          sourceDraftId: input.draftId,
+          sourceStoragePath: sourcePath,
+          finalizationStatus: 'finalized',
+          finalizedAt: new Date().toISOString(),
+          sourceCleanupPending: true,
+        }
+        const [updated] = await db.update(applicationDocuments).set({
+          storagePath: destinationPath,
+          metadata: finalMetadata,
+        }).where(and(
+          eq(applicationDocuments.id, row.id),
+          eq(applicationDocuments.storagePath, currentPath),
+        )).returning({ id: applicationDocuments.id })
+        if (!updated) {
+          const [latest] = await db.select({ storagePath: applicationDocuments.storagePath })
+            .from(applicationDocuments).where(eq(applicationDocuments.id, row.id)).limit(1)
+          if (latest?.storagePath !== destinationPath) throw new Error('Document metadata changed during finalisation.')
+        }
+      }
+
+      if (sourcePath !== destinationPath) {
+        try {
+          await deleteStorageObject(sourcePath)
+          const [latest] = await db.select({ metadata: applicationDocuments.metadata })
+            .from(applicationDocuments).where(eq(applicationDocuments.id, row.id)).limit(1)
+          const latestMetadata = (latest?.metadata ?? metadata) as Record<string, unknown>
+          await db.update(applicationDocuments).set({
+            metadata: {
+              ...latestMetadata,
+              sourceCleanupPending: false,
+              sourceCleanupCompletedAt: new Date().toISOString(),
+            },
+          }).where(eq(applicationDocuments.id, row.id))
+        } catch {
+          cleanupPending += 1
+        }
+      }
+      finalized += 1
+    } catch {
+      pending += 1
+    }
+  }
+
+  return { finalized, pending, cleanupPending }
 }
 
 // Storage operations require the canonical host for the current Cloudflare environment.
@@ -244,7 +431,8 @@ export async function handleCloudflareOxfordApi(request: Request) {
     const url = new URL(request.url)
     const action = url.searchParams.get('action')
     if (request.method === 'GET' && action === 'health') {
-      const storageConfigured = Boolean(getServerEnv('SUPABASE_URL') && supabaseSecretKey() && getServerEnv('SUPABASE_BUCKET') === 'oxford-customer-documents')
+      const expectedBucket = expectedDocumentBucketForContext(getServerEnv('CONTEXT'))
+      const storageConfigured = Boolean(getServerEnv('SUPABASE_URL') && supabaseSecretKey() && expectedBucket && getServerEnv('SUPABASE_BUCKET') === expectedBucket)
       let storageVerified = false
       if (storageConfigured) {
         try { storageVerified = await verifyStorageBucket() } catch { storageVerified = false }
