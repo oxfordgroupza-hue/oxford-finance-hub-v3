@@ -1,4 +1,11 @@
 export const EXPECTED_DOCUMENT_BUCKET = 'oxford-customer-documents'
+export const EXPECTED_PREVIEW_DOCUMENT_BUCKET = 'oxford-preview-documents'
+
+export function expectedDocumentBucketForContext(context: string | undefined): string | null {
+  if (context === 'cloudflare-production') return EXPECTED_DOCUMENT_BUCKET
+  if (context === 'cloudflare-preview') return EXPECTED_PREVIEW_DOCUMENT_BUCKET
+  return null
+}
 export const MAX_BUCKET_FILE_BYTES = 10 * 1024 * 1024
 export const ALLOWED_DOCUMENT_STORAGE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const
 
@@ -9,9 +16,9 @@ export type StorageBucketDetails = {
   allowed_mime_types?: unknown
 }
 
-export function isStorageBucketVerified(details: StorageBucketDetails): boolean {
+export function isStorageBucketVerified(details: StorageBucketDetails, expectedBucket = EXPECTED_DOCUMENT_BUCKET): boolean {
   const allowedTypes = Array.isArray(details.allowed_mime_types) ? details.allowed_mime_types : []
-  return details.id === EXPECTED_DOCUMENT_BUCKET &&
+  return details.id === expectedBucket &&
     details.public === false &&
     Number(details.file_size_limit) === MAX_BUCKET_FILE_BYTES &&
     ALLOWED_DOCUMENT_STORAGE_TYPES.length === allowedTypes.length &&
@@ -62,8 +69,10 @@ function isApprovedHttpsHost(requestUrl: string, hostname: string): boolean {
 export function isApprovedCloudflarePreviewRequest(requestUrl: string): boolean {
   try {
     const parsed = new URL(requestUrl)
+    const hostname = parsed.hostname.toLowerCase()
+    const isFinanceHubPreview = /^[a-z0-9-]+-oxford-finance-hub-v3-preview\\.oxfordbusinessgroup\\.workers\\.dev$/.test(hostname)
     return parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
-      APPROVED_CLOUDFLARE_PREVIEW_HOSTS.has(parsed.hostname.toLowerCase())
+      (APPROVED_CLOUDFLARE_PREVIEW_HOSTS.has(hostname) || isFinanceHubPreview)
   } catch {
     return false
   }
