@@ -245,15 +245,6 @@ async function storageObjectInfo(path: string): Promise<{ size: number; contentT
   }
 }
 
-function assertStorageObjectMatches(
-  object: { size: number; contentType: string } | null,
-  expectedSize: number,
-  expectedMimeType: string,
-) {
-  if (!object || object.size !== expectedSize || (object.contentType && object.contentType !== expectedMimeType)) {
-    throw new HttpError('The final private document could not be verified.', 502)
-  }
-}
 
 async function deleteStorageObject(path: string) {
   const { bucket } = storageConfig()
