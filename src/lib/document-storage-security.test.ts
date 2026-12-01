@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   ALLOWED_DOCUMENT_STORAGE_TYPES,
   EXPECTED_DOCUMENT_BUCKET,
+  EXPECTED_PREVIEW_DOCUMENT_BUCKET,
+  expectedDocumentBucketForContext,
   isApprovedDeployPreviewRequest,
   isApprovedCloudflarePreviewRequest,
   isApprovedCloudflareProductionRequest,
@@ -23,6 +25,27 @@ const previewContext = {
 }
 
 const previewUrl = 'https://deploy-preview-27--oxford-finance-hub-v3.netlify.app/.netlify/functions/oxford-api'
+
+describe('environment-specific private document buckets', () => {
+  it('selects the isolated preview bucket only for Cloudflare Preview', () => {
+    expect(expectedDocumentBucketForContext('cloudflare-preview')).toBe(EXPECTED_PREVIEW_DOCUMENT_BUCKET)
+    expect(isStorageBucketVerified({ ...validBucket, id: EXPECTED_PREVIEW_DOCUMENT_BUCKET }, EXPECTED_PREVIEW_DOCUMENT_BUCKET)).toBe(true)
+  })
+
+  it('selects the customer bucket only for Cloudflare Production', () => {
+    expect(expectedDocumentBucketForContext('cloudflare-production')).toBe(EXPECTED_DOCUMENT_BUCKET)
+    expect(expectedDocumentBucketForContext('development')).toBeNull()
+  })
+})
+
+describe('branch-scoped Cloudflare Preview hosts', () => {
+  it('accepts only preview hostnames for the dedicated Finance Hub Preview Worker', () => {
+    expect(isApprovedCloudflarePreviewRequest('https://release-candidate-submit-optimisa-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev')).toBe(true)
+    expect(isApprovedCloudflarePreviewRequest('https://3cc978eb-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev')).toBe(true)
+    expect(isApprovedCloudflarePreviewRequest('https://other-worker.oxfordbusinessgroup.workers.dev')).toBe(false)
+    expect(isApprovedCloudflarePreviewRequest('https://oxford-finance-hub-v3-preview.workers.dev')).toBe(false)
+  })
+})
 
 describe('private document bucket verification', () => {
   it('accepts only the exact private bucket configuration', () => {
