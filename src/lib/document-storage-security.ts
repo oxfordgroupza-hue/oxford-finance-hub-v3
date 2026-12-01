@@ -70,7 +70,7 @@ export function isApprovedCloudflarePreviewRequest(requestUrl: string): boolean 
   try {
     const parsed = new URL(requestUrl)
     const hostname = parsed.hostname.toLowerCase()
-    const isFinanceHubPreview = /^[a-z0-9-]+-oxford-finance-hub-v3-preview\\.oxfordbusinessgroup\\.workers\\.dev$/.test(hostname)
+    const isFinanceHubPreview = /^[a-z0-9-]+-oxford-finance-hub-v3-preview\.oxfordbusinessgroup\.workers\.dev$/.test(hostname)
     return parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
       (APPROVED_CLOUDFLARE_PREVIEW_HOSTS.has(hostname) || isFinanceHubPreview)
   } catch {
