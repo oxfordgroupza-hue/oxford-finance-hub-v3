@@ -4,9 +4,9 @@
 - **Cloudflare is Oxford's required default platform. Netlify is prohibited for new work and must not be recommended, selected, configured or used.** Netlify may only be considered where genuinely imperative and only with the user's explicit permission or direct request.
 - Assess Cloudflare-native replacements for any function historically assigned to Netlify. Do not assume a one-to-one equivalent; verify capability, security, compatibility, cost and data handling.
 - This policy does not authorise an automatic migration or production change. Existing dependencies remain until a safe replacement is implemented, tested and separately approved.
-- The repository's PROJECT_OPERATING_STANDARD.md version 2.0 contains the full mandatory Cloudflare-first policy.
+- The repository's PROJECT_OPERATING_STANDARD.md version 2.2 contains the full mandatory Cloudflare-first policy.
 
-Last verified: 2026-11-28
+Last verified: 2026-12-01
 Status: IN PROGRESS
 
 ## Identity
@@ -87,3 +87,17 @@ Status: IN PROGRESS
 - [VERIFIED] The V3 production and preview Worker application source is therefore now traceable to the identified V3 source commit. No Worker, deployment, DNS, database, secret, feature-flag or customer data was changed.
 - [PENDING] Reconcile the stale V3 main README/project documentation with the Cloudflare-first policy and preserve a current project state on the active development branch before further feature work.
 - [PENDING] Review and implement the previously approved finance disclosure wording on a new feature branch based on the verified source commit; do not merge or deploy without explicit approval.
+
+
+## Production configuration and source reconciliation — 2026-12-01
+- [VERIFIED] The live Production Worker remains `oxford-finance-hub-v3-production`, deployment `2ddf7db3-50e3-4660-bc26-e09d39b4c2f3`, version `2d7ea9ca-a53d-4237-a23d-c4eac062a611`, 100% traffic. Production Worker settings were read without exposing secret values.
+- [VERIFIED] Active Production feature flags in version 35: `OXFORD_APPLICATIONS_ENABLED=false`, `OXFORD_DOCUMENT_UPLOADS_ENABLED=false`, `OXFORD_EMAIL_DELIVERY_ENABLED=true`, `OXFORD_NOTIFICATION_DELIVERY_ENABLED=false`, and `OXFORD_INITIAL_SUPER_ADMIN_BOOTSTRAP_ENABLED=true`. This is configuration evidence, not end-to-end acceptance.
+- [VERIFIED] Neon project `odd-field-47093538`, branch `production-2026-11-25` (`br-ancient-cloud-bgs9qmsf`) remains the production database target. A read-only aggregate role query confirms one active `super_administrator` assignment. No user identity, applicant record, private document or secret value was read.
+- [PENDING] Security hardening: disable the initial Super Admin bootstrap flag after a safe binding-only update path is confirmed. It is currently true despite an active Super Administrator assignment. No production setting was changed during this audit.
+- [VERIFIED] The deployed Worker source still matches `fix/finance-hub-whatsapp-reference-format` at commit `464a26aaa0a2157b1fda3abd0e90f2eb1640891a` by source-content comparison. Production deployment metadata does not itself contain a Git SHA.
+- [VERIFIED] Branch `release/v3-production-2026-11-25` at `43e0cbd80f5da5bc05ea5fc26f1ced516ae273b9` is one commit ahead of the deployed source and contains the short OXFH WhatsApp enquiry-reference change. It is not deployed to Production.
+- [VERIFIED] Finance Hub V3 PRs #30, #31, #32 and #23 target development/recovery branches that are not based on the deployed production source. The Cloudflare-native recovery branch and live production source have diverged by 35 commits from their merge base. These PRs must not be bulk-merged into Production.
+- [PENDING] Review and selectively integrate document optimisation, submit-time document processing, contact details and Finance Hub SEO pages on a release branch based on the verified production source. Preserve current authentication, roles, application state, Hyperdrive and private Supabase document storage.
+- [PENDING] Complete authenticated Preview acceptance for registration, role access, application drafts/submission, document upload/compression, private document retrieval, generated packs, notifications, backup/restore and mobile/desktop UI before enabling live intake or uploads.
+- [VERIFIED] The current Production Worker does not have application intake, document uploads or notification delivery enabled. Email delivery is configured true; actual delivery remains a separate acceptance item.
+- Production Worker, Neon data, Supabase storage, DNS and secrets were not changed in this reconciliation.
