@@ -26,7 +26,7 @@ import { applicationDocumentStoragePath, draftDocumentFinalizationPath, isOwnedD
 import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
-import { expectedDocumentBucketForContext, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
+import { expectedDocumentBucketFileSizeForContext, expectedDocumentBucketForContext, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
 import { hashOpaqueToken } from '../../src/lib/cloudflare-auth-crypto'
 import { getServerEnv } from './server-runtime-env'
 
@@ -225,7 +225,8 @@ async function applicationAccess(applicationId: string, account: Awaited<ReturnT
 async function verifyStorageBucket() {
   const { bucket } = storageConfig()
   const details = await storage(`bucket/${encodeURIComponent(bucket)}`) as Row
-  return isStorageBucketVerified(details, bucket)
+  const expectedFileSizeLimit = expectedDocumentBucketFileSizeForContext(getServerEnv('CONTEXT'))
+  return expectedFileSizeLimit !== null && isStorageBucketVerified(details, bucket, expectedFileSizeLimit)
 }
 
 function storageObjectPath(path: string) {
