@@ -9,14 +9,22 @@ import { img, imgSrcSet } from '@/lib/images'
 import { getPublicSiteConfigWithFallback } from '@/lib/catalog-actions'
 import { getServerEnv } from '@/lib/server-runtime-env'
 import { getRequest } from '@tanstack/react-start/server'
-import { isApprovedCloudflarePreviewRequest } from '@/lib/document-storage-security'
+import { isApplicationProcessingEnabled, isApprovedCloudflarePreviewRequest } from '@/lib/document-storage-security'
 
 const getHomePageData = createServerFn({ method: 'GET' }).handler(async () => {
-  const previewApplicationsEnabled = getServerEnv('CONTEXT') === 'cloudflare-preview' &&
-    isApprovedCloudflarePreviewRequest(getRequest().url) &&
+  const context = getServerEnv('CONTEXT')
+  const requestUrl = getRequest().url
+  const previewApplicationsEnabled = context === 'cloudflare-preview' &&
+    isApprovedCloudflarePreviewRequest(requestUrl) &&
     getServerEnv('OXFORD_APPLICATIONS_ENABLED') === 'true'
+  const productionApplicationsEnabled = isApplicationProcessingEnabled({
+    requestUrl,
+    context,
+    applicationsEnabled: getServerEnv('OXFORD_APPLICATIONS_ENABLED'),
+    piiEncryptionConfigured: Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY')),
+  })
   const publicConfig = await getPublicSiteConfigWithFallback()
-  return { ...publicConfig, previewApplicationsEnabled }
+  return { ...publicConfig, previewApplicationsEnabled, productionApplicationsEnabled }
 })
 
 export const Route = createFileRoute('/')({
@@ -37,7 +45,7 @@ const featureStrip = [
   { icon: Waypoints, title: 'Intermediary access', body: 'One application, presented to suitable finance providers.' },
   { icon: Briefcase, title: 'Individual & business', body: 'Dedicated journeys for private and commercial applicants.' },
   { icon: FileCheck2, title: 'Application status', body: 'Online applications are temporarily paused while secure services are verified.' },
-  { icon: ShieldCheck, title: 'Private document handling', body: 'Private document collection is not yet enabled. Do not send sensitive documents by email or general enquiry forms.' },
+  { icon: ShieldCheck, title: 'Private document handling', body: 'Sensitive documents must only be provided through the secure application process. Do not send them by email or general enquiry forms.' },
 ]
 
 const categorySlides: Record<string, { file: string; alt: string }[]> = {
@@ -73,6 +81,8 @@ const steps = [
 function Home() {
   const publicConfig = Route.useLoaderData()
   const previewApplicationsEnabled = publicConfig.previewApplicationsEnabled
+  const productionApplicationsEnabled = publicConfig.productionApplicationsEnabled
+  const applicationsEnabled = previewApplicationsEnabled || productionApplicationsEnabled
   const products = publicConfig.products
   const categories = products.length
     ? financeCategories.flatMap((category) => {
@@ -145,7 +155,7 @@ function Home() {
           <div className="fade-up mt-10 flex flex-col gap-3 sm:flex-row">
             <Button asChild variant="gold" size="xl">
               <Link to="/apply">
-                {previewApplicationsEnabled ? 'Start a test application' : 'Applications paused'} <ArrowRight />
+                {previewApplicationsEnabled ? 'Start a test application' : productionApplicationsEnabled ? 'Start an application' : 'Applications paused'} <ArrowRight />
               </Link>
             </Button>
             <Button asChild variant="outlineGold" size="xl">
@@ -172,7 +182,7 @@ function Home() {
               <f.icon className="mt-1 size-5 shrink-0 text-gold" aria-hidden="true" />
               <div>
                 <h2 className="font-sans text-sm font-semibold tracking-wide">{f.title}</h2>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{previewApplicationsEnabled && f.title === 'Application status' ? 'Track progress through your secure customer workspace.' : previewApplicationsEnabled && f.title === 'Private document handling' ? 'Private document uploads remain disabled while the isolated preview storage checks are completed.' : f.body}</p>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{applicationsEnabled && f.title === 'Application status' ? 'Track progress through your secure customer workspace.' : previewApplicationsEnabled && f.title === 'Private document handling' ? 'Preview uploads remain subject to isolated test-storage controls. Use dummy documents only.' : f.body}</p>
               </div>
             </div>
           ))}
@@ -229,7 +239,7 @@ function Home() {
                 <h3 className="mt-4 text-2xl font-medium">{c.name}</h3>
                 <p className="mt-2 text-sm text-muted-foreground">{c.short}</p>
                 <span className="mt-5 inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-gold uppercase">
-                  {previewApplicationsEnabled ? 'Start test application' : 'Applications paused'} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
+                  {previewApplicationsEnabled ? 'Start test application' : productionApplicationsEnabled ? 'Start application' : 'Applications paused'} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
                 </span>
               </div>
             </Link>
@@ -247,7 +257,7 @@ function Home() {
             <p className="eyebrow">Enquiries</p>
             <h2 className="mt-4 text-4xl font-medium">Finance enquiries for individuals and businesses.</h2>
             <p className="mt-5 leading-relaxed text-muted-foreground">
-              {previewApplicationsEnabled ? 'Choose your applicant type to begin a synthetic preview application.' : 'When secure online applications reopen, the journey will be tailored to your applicant type and finance category.'}
+              {previewApplicationsEnabled ? 'Choose your applicant type to begin a synthetic preview application.' : productionApplicationsEnabled ? 'Choose your applicant type and finance category to begin a secure application.' : 'The journey will be tailored to your applicant type and finance category when online applications are available.'}
             </p>
           </div>
           {(['individual', 'business'] as const).map((t) => {
@@ -277,7 +287,7 @@ function Home() {
       {/* How it works */}
       <section className="mx-auto max-w-content px-4 py-24 sm:px-6">
         <p className="eyebrow">How it works</p>
-        <h2 className="mt-4 max-w-2xl text-4xl font-medium md:text-5xl">{previewApplicationsEnabled ? 'How the Oxford application process works.' : 'What happens when applications reopen.'}</h2>
+        <h2 className="mt-4 max-w-2xl text-4xl font-medium md:text-5xl">{applicationsEnabled ? 'How the Oxford application process works.' : 'What happens when applications are available.'}</h2>
         <ol className="mt-14 grid gap-10 md:grid-cols-4">
           {steps.map((s) => (
             <li key={s.n} className="border-t border-gold/40 pt-6">
@@ -298,7 +308,7 @@ function Home() {
             <LayoutDashboard className="size-6 text-gold" aria-hidden="true" />
             <h2 className="mt-5 text-3xl font-medium">Your customer dashboard</h2>
             <p className="mt-3 leading-relaxed text-muted-foreground">
-              {previewApplicationsEnabled ? 'Sign in to access your workspace and review your preview test applications.' : 'Sign in to access your workspace. Online application submission is currently paused while secure services are verified.'}
+              {previewApplicationsEnabled ? 'Sign in to access your workspace and review your preview test applications.' : productionApplicationsEnabled ? 'Sign in to access your workspace and review your application progress.' : 'Sign in to access your workspace. Online application submission is currently unavailable.'}
             </p>
             <Button asChild variant="outlineGold" className="mt-8 rounded-sm">
               <Link to="/dashboard">Open my dashboard</Link>
@@ -319,7 +329,7 @@ function Home() {
       </section>
 
       <section className="mx-auto max-w-content space-y-4 px-4 py-14 sm:px-6">
-        <PreviewNotice>{documentCollectionNotice}</PreviewNotice>
+        {previewApplicationsEnabled ? <PreviewNotice>{documentCollectionNotice}</PreviewNotice> : productionApplicationsEnabled ? <PreviewNotice>Submit sensitive documents only through the private upload area within your secure application. Do not send identity documents, bank statements or other sensitive information through general enquiry forms or email.</PreviewNotice> : <PreviewNotice>{documentCollectionNotice}</PreviewNotice>}
         <p className="text-sm leading-relaxed text-muted-foreground">{intermediaryDisclaimer}</p>
       </section>
     </SiteLayout>
