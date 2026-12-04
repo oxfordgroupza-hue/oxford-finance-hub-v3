@@ -35,21 +35,29 @@ export function DocumentUploadPanel({ applicationId, applicantType, category }: 
 
   useEffect(() => {
     let active = true
-    void (async () => {
-      try {
-        const [healthResponse, rows] = await Promise.all([
-          fetch('/api/oxford-api?action=health', { cache: 'no-store' }),
-          fetchDocuments(applicationId),
-        ])
-        const health = await healthResponse.json() as { documentUploadsEnabled?: boolean }
-        if (active) {
-          setUploadEnabled(health.documentUploadsEnabled === true)
-          setDocuments(rows)
-        }
-      } catch (cause) {
-        if (active) setError(cause instanceof Error ? cause.message : 'Document status could not be loaded.')
-      }
-    })()
+
+    // Upload availability is independent of the document-list request. A
+    // failed list read must not hide the upload control when the server says
+    // uploads are enabled; the upload endpoint still enforces ownership and
+    // permissions for every file.
+    void fetch('/api/oxford-api?action=health', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Document upload availability could not be checked.')
+        return await response.json() as { documentUploadsEnabled?: boolean }
+      })
+      .then((health) => {
+        if (active) setUploadEnabled(health.documentUploadsEnabled === true)
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Document upload availability could not be checked.')
+      })
+
+    void fetchDocuments(applicationId)
+      .then((rows) => { if (active) setDocuments(rows) })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Document list could not be loaded.')
+      })
+
     return () => { active = false }
   }, [applicationId])
 
