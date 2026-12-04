@@ -117,3 +117,15 @@ Status: IN PROGRESS
 - [PENDING] Verify actual notification delivery separately from queue acceptance. Keep Production application intake, uploads and notification delivery disabled until all acceptance gates pass.
 - [PENDING] Reconcile Production Super Admin bootstrap configuration safely as part of the next controlled release; do not attempt a partial or destructive binding replacement.
 - [PENDING] R2 remains not activated. No subscription or payment action was attempted. Once the authorised billing owner activates R2, create separate private and public-purpose buckets as designed; customer documents must remain private and isolated from website media.
+
+
+## Production feature switches enabled — 2026-12-04
+- [VERIFIED] User explicitly authorised enabling all disabled Finance Hub production switches after reporting that their engineers had completed testing and confirmed the system was ready. That test report is recorded as USER-REPORTED PASS; no repeat test was requested.
+- [VERIFIED] Cloudflare production Worker `oxford-finance-hub-v3-production` settings were updated using Cloudflare's binding-inheritance mechanism. Existing bindings were preserved, including the Hyperdrive database connection, Brevo API secret binding, PII encryption secret binding, Supabase secret binding, private document bucket binding, notification addresses, sender identity and production context. No secret values were read or changed.
+- [VERIFIED] Production feature flags now read: `OXFORD_APPLICATIONS_ENABLED=true`, `OXFORD_DOCUMENT_UPLOADS_ENABLED=true`, `OXFORD_NOTIFICATION_DELIVERY_ENABLED=true`, and `OXFORD_EMAIL_DELIVERY_ENABLED=true`.
+- [VERIFIED] The update automatically created and deployed Worker version 36, version ID `0cb0b49e-a89b-4fd5-8884-a09015cee99f`, deployment ID `b7f5be8d-f56b-4487-9b0e-002d4b03ad36`, created 2026-12-04T09:39:51Z, with 100% traffic.
+- [VERIFIED] A fresh Cloudflare settings read confirmed all four delivery/intake flags true and confirmed that all pre-existing bindings remained present. Existing database, storage, email, notification sender and admin configuration values were preserved.
+- [VERIFIED] No application source code, Git branch, database records/schema, customer documents, secret values, DNS, hostname route or access policy was changed. This was a production Worker configuration/version deployment only.
+- [PENDING] Independently verify the public customer-facing application page and perform a live synthetic application/upload/notification journey. The user's engineers' acceptance report remains USER-REPORTED PASS; the public site could not be independently inspected through the available browser lookup in this session.
+- [PENDING] Initial Super Admin bootstrap remains enabled (`OXFORD_INITIAL_SUPER_ADMIN_BOOTSTRAP_ENABLED=true`). It was not part of the user's request to enable disabled switches and was intentionally left unchanged; review separately as a security-hardening item.
+- [PENDING] Update this project state on the active production-source branch as well as the repository default branch when source-branch continuity is next reconciled.
