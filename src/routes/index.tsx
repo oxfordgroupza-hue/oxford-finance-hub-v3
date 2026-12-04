@@ -275,7 +275,7 @@ function Home() {
                   <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{applicantTypes[t].blurb}</p>
                 </div>
                 <span className="mt-10 inline-flex items-center gap-2 text-sm text-gold">
-                  {previewApplicationsEnabled ? 'Start test application' : 'Applications paused'}
+                  {previewApplicationsEnabled ? 'Start test application' : productionApplicationsEnabled ? 'Start application' : 'Applications paused'}
                   <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
                 </span>
               </Link>
@@ -292,8 +292,8 @@ function Home() {
           {steps.map((s) => (
             <li key={s.n} className="border-t border-gold/40 pt-6">
               <span className="font-display text-4xl text-gold">{s.n}</span>
-              <h3 className="mt-3 text-xl font-medium">{s.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.body}</p>
+              <h3 className="mt-3 text-xl font-medium">{productionApplicationsEnabled && s.n === '01' ? 'Complete application' : s.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{productionApplicationsEnabled && s.n === '01' ? 'Complete the secure online application with the information relevant to your finance requirement.' : productionApplicationsEnabled && s.n === '02' ? 'Oxford will review the application and confirm any further requirements through the appropriate channel.' : s.body}</p>
             </li>
           ))}
         </ol>
