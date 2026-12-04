@@ -1,7 +1,7 @@
 ﻿import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { getServerEnv } from './server-runtime-env'
-import { isApprovedCloudflareRuntimeRequest } from './document-storage-security'
+import { isApplicationProcessingEnabled } from './document-storage-security'
 import { randomUUID } from 'node:crypto'
 import { getAuthorizationSnapshot } from './auth'
 import type { PermissionKey } from './access-control'
@@ -53,34 +53,29 @@ type SerializableRecord = { [key: string]: SerializableJson }
 const consentVersion = '2026-11-08-v1'
 
 /**
- * Fail closed unless the canonical Cloudflare runtime host, server-side intake flag,
- * and the required encrypted-data configuration are present.
- * This flag is server-only; browser code cannot enable application processing.
+ * Fail closed unless the request uses the canonical Cloudflare Preview or
+ * Production hostname, intake is enabled server-side, and PII encryption exists.
+ * Browser code cannot enable application processing.
  */
-function isApprovedCloudflareRuntime() {
+function isApplicationProcessingAllowed() {
   const request = getRequest()
-  return isApprovedCloudflareRuntimeRequest(request.url, getServerEnv('CONTEXT'))
+  return isApplicationProcessingEnabled({
+    requestUrl: request.url,
+    context: getServerEnv('CONTEXT'),
+    applicationsEnabled: getServerEnv('OXFORD_APPLICATIONS_ENABLED'),
+    piiEncryptionConfigured: Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY')),
+  })
 }
 
 function assertApplicationProcessingEnabled() {
-  // Intake remains disabled unless the deployment-specific server-side flag is
-  // explicitly enabled. Cloudflare is additionally pinned to its preview host.
-  const enabled = getServerEnv('CONTEXT') === 'deploy-preview'
-    ? getServerEnv('OXFORD_APPLICATIONS_ENABLED') === 'true'
-    : isApprovedCloudflareRuntime() && getServerEnv('OXFORD_APPLICATIONS_ENABLED') === 'true'
-  if (!enabled) {
+  if (!isApplicationProcessingAllowed()) {
     throw new Error('Online applications and saved drafts are temporarily unavailable while Oxford completes secure platform verification. Please contact Oxford Business Group for assistance.')
   }
 }
 
-/** Existing encrypted drafts may be edited only on an approved Cloudflare host with intake enabled. */
+/** Existing encrypted drafts require the same approved host, intake flag and encryption key. */
 function assertExistingDraftEditingEnabled() {
-  const allowed = getServerEnv('CONTEXT') === 'deploy-preview' || (
-    isApprovedCloudflareRuntime() &&
-    getServerEnv('OXFORD_APPLICATIONS_ENABLED') === 'true' &&
-    Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY'))
-  )
-  if (!allowed) {
+  if (!isApplicationProcessingAllowed()) {
     throw new Error('Saved draft editing is unavailable until Oxford enables the verified application environment.')
   }
 }

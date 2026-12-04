@@ -131,7 +131,7 @@ export function DocumentUploadPanel({ applicationId, applicantType, category }: 
           <Button type="button" variant="gold" className="rounded-sm" onClick={() => void upload()} disabled={!file || busy}><FileUp className="mr-2 size-4" />{busy ? 'Working…' : 'Upload'}</Button>
         </div>
       ) : (
-        <p className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">Secure uploads are currently disabled while the preview security and isolation tests are completed. Please do not email identity documents or bank statements.</p>
+        <p className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">Secure document uploads are temporarily unavailable. Please do not email identity documents or bank statements.</p>
       )}
       {error && <p role="alert" className="mt-3 text-sm text-red-500">{error}</p>}
     </div>

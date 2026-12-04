@@ -78,3 +78,18 @@ export function isApprovedCloudflareRuntimeRequest(requestUrl: string, context: 
   if (context === 'cloudflare-production') return isApprovedCloudflareProductionRequest(requestUrl)
   return false
 }
+
+/**
+ * Application intake is available only on an approved Cloudflare host, with
+ * the server-side intake switch and applicant-data encryption configured.
+ */
+export function isApplicationProcessingEnabled(input: {
+  requestUrl: string
+  context: string | undefined
+  applicationsEnabled: string | undefined
+  piiEncryptionConfigured: boolean
+}): boolean {
+  return input.applicationsEnabled === 'true' &&
+    input.piiEncryptionConfigured &&
+    isApprovedCloudflareRuntimeRequest(input.requestUrl, input.context)
+}

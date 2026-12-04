@@ -25,7 +25,7 @@ import { applicationDocumentStoragePath } from '../../src/lib/application-docume
 import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
-import { isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
+import { isApplicationProcessingEnabled, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
 import { hashOpaqueToken } from '../../src/lib/cloudflare-auth-crypto'
 import { getServerEnv } from './server-runtime-env'
 
@@ -255,8 +255,14 @@ export async function handleCloudflareOxfordApi(request: Request) {
         encryptionConfigured: Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY')),
         // Exact environment-host guard plus the explicit server-side upload flag.
         documentUploadsEnabled: isApprovedCloudflareRuntime(request) &&
-          getServerEnv('OXFORD_DOCUMENT_UPLOADS_ENABLED') === 'true' && storageVerified,
-        liveApplicationsEnabled: false,
+          getServerEnv('OXFORD_DOCUMENT_UPLOADS_ENABLED') === 'true' &&
+          Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY')) && storageVerified,
+        liveApplicationsEnabled: isApplicationProcessingEnabled({
+          requestUrl: request.url,
+          context: getServerEnv('CONTEXT'),
+          applicationsEnabled: getServerEnv('OXFORD_APPLICATIONS_ENABLED'),
+          piiEncryptionConfigured: Boolean(getServerEnv('OXFORD_PII_ENCRYPTION_KEY')),
+        }),
         authoritativeDatabase: 'neon',
       })
     }
@@ -271,8 +277,10 @@ export async function handleCloudflareOxfordApi(request: Request) {
     }
 
     if (request.method === 'POST' && action === 'upload-document') {
-      if (!isApprovedCloudflareRuntime(request) || getServerEnv('OXFORD_DOCUMENT_UPLOADS_ENABLED') !== 'true') {
-        throw new HttpError('Secure document uploads are disabled until the full preview test matrix has passed.', 503)
+      if (!isApprovedCloudflareRuntime(request) ||
+          getServerEnv('OXFORD_DOCUMENT_UPLOADS_ENABLED') !== 'true' ||
+          !getServerEnv('OXFORD_PII_ENCRYPTION_KEY')) {
+        throw new HttpError('Secure document uploads are disabled until the approved application environment and encryption configuration are available.', 503)
       }
       // Partners use a narrower referral-ownership and document-type policy below.
       const requiredPermission = requiredDocumentUploadPermission(account.account.accountType as 'customer' | 'partner' | 'office')

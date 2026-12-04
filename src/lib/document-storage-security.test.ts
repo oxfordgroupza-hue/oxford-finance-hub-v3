@@ -6,6 +6,7 @@ import {
   isApprovedCloudflarePreviewRequest,
   isApprovedCloudflareProductionRequest,
   isApprovedCloudflareRuntimeRequest,
+  isApplicationProcessingEnabled,
   isStorageBucketVerified,
   MAX_BUCKET_FILE_BYTES,
 } from './document-storage-security'
@@ -127,5 +128,31 @@ describe('Cloudflare production host gate', () => {
     expect(isApprovedCloudflareProductionRequest('http://finance.oxfordbusinessgroup.co.za/')).toBe(false)
     expect(isApprovedCloudflareProductionRequest('https://user:pass@finance.oxfordbusinessgroup.co.za/')).toBe(false)
     expect(isApprovedCloudflareProductionRequest('https://finance.oxfordbusinessgroup.co.za:8443/')).toBe(false)
+  })
+})
+
+describe('Cloudflare application intake gate', () => {
+  const productionUrl = 'https://finance.oxfordbusinessgroup.co.za/apply'
+  const previewUrl = 'https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/apply'
+  const ready = { applicationsEnabled: 'true', piiEncryptionConfigured: true }
+
+  it('allows production intake only on the canonical HTTPS Finance Hub host', () => {
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: productionUrl, context: 'cloudflare-production' })).toBe(true)
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: 'https://attacker.example/apply', context: 'cloudflare-production' })).toBe(false)
+  })
+
+  it('preserves the approved isolated Cloudflare Preview gate', () => {
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: previewUrl, context: 'cloudflare-preview' })).toBe(true)
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: productionUrl, context: 'cloudflare-preview' })).toBe(false)
+  })
+
+  it('fails closed when the feature flag or PII encryption is missing', () => {
+    expect(isApplicationProcessingEnabled({ ...ready, applicationsEnabled: 'false', requestUrl: productionUrl, context: 'cloudflare-production' })).toBe(false)
+    expect(isApplicationProcessingEnabled({ ...ready, piiEncryptionConfigured: false, requestUrl: productionUrl, context: 'cloudflare-production' })).toBe(false)
+  })
+
+  it('rejects legacy and unknown runtime contexts', () => {
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: productionUrl, context: 'deploy-preview' })).toBe(false)
+    expect(isApplicationProcessingEnabled({ ...ready, requestUrl: productionUrl, context: 'development' })).toBe(false)
   })
 })
