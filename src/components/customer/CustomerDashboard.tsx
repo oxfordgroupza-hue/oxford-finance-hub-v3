@@ -55,7 +55,7 @@ export function CustomerDashboard({ applications, drafts, supportRequests }: { a
           <p className="eyebrow">My dashboard</p>
           <h1 className="mt-3 text-4xl font-medium md:text-5xl">Your finance applications.</h1>
         </div>
-        <div className="max-w-sm rounded-sm border border-border bg-card p-4 text-sm text-muted-foreground">New online applications are temporarily paused while Oxford verifies its secure application and document services.</div>
+        <div className="max-w-sm rounded-sm border border-border bg-card p-4 text-sm text-muted-foreground">Review your application progress and manage supporting documents securely from this dashboard.</div>
       </div>
 
       <section aria-labelledby="my-record-search" className="rounded-sm border border-border bg-card p-6">
@@ -73,7 +73,7 @@ export function CustomerDashboard({ applications, drafts, supportRequests }: { a
         {applications.length === 0 ? (
           <div className="rounded-sm border border-border bg-card p-8">
             <p className="text-lg">No applications yet</p>
-            <p className="mt-2 text-sm text-muted-foreground">Online applications are temporarily paused. When the secure service reopens, your application reference and progress will appear here.</p>
+            <p className="mt-2 text-sm text-muted-foreground">You have not submitted an application yet. Once you submit an application, its reference, progress and secure document uploads will appear here.</p>
           </div>
         ) : applications.map((application) => {
           const stage = trackedStages.indexOf(application.status as (typeof trackedStages)[number])
@@ -148,7 +148,7 @@ export function CustomerDashboard({ applications, drafts, supportRequests }: { a
 
       <section aria-labelledby="drafts-h" className="rounded-sm border border-border bg-card p-6">
         <h2 id="drafts-h" className="flex items-center gap-2 text-2xl"><FilePen className="size-5 text-gold" /> Saved drafts</h2>
-        {drafts.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Online application and draft saving services are temporarily paused. Existing application records remain available in this dashboard.</p> : (
+        {drafts.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">You do not have any saved drafts. You can start a new application whenever you are ready.</p> : (
           <>
           <ul className="mt-5 space-y-4">
             {drafts.map((draft) => (
@@ -164,7 +164,7 @@ export function CustomerDashboard({ applications, drafts, supportRequests }: { a
               </li>
             ))}
           </ul>
-          <p className="mt-4 text-xs text-muted-foreground">Drafts are encrypted in your Oxford account. You can resume and save changes in this Deploy Preview; final submission remains paused.</p>
+          <p className="mt-4 text-xs text-muted-foreground">Drafts are encrypted in your Oxford account. You can resume and save changes securely. Files selected in the application form must be selected again if you leave the page before submitting.</p>
           </>
         )}
       </section>
