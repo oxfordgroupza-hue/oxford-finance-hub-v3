@@ -6,7 +6,7 @@
 - This policy does not authorise an automatic migration or production change. Existing dependencies remain until a safe replacement is implemented, tested and separately approved.
 - The repository's PROJECT_OPERATING_STANDARD.md version 2.2 contains the full mandatory Cloudflare-first policy.
 
-Last verified: 2026-12-01
+Last verified: 2026-12-04
 Status: IN PROGRESS
 
 ## Identity
@@ -148,3 +148,13 @@ Status: IN PROGRESS
 - [VERIFIED] Cloudflare's build-minute limit reports that it has not been reached. Feedback about the stalled build was submitted to Cloudflare; reference `a622e797-36b0-44aa-9816-edb7b411b95a`.
 - [PENDING] After the build succeeds, independently verify the new Production Worker deployment, refresh the public `/apply` page, confirm the application wizard is visible, and inspect the health response for application and document-upload readiness. Do not perform real customer submissions or uploads as a synthetic test.
 - [USER-REPORTED PASS] The user previously reported that their engineers completed and passed the application, upload and notification tests. This report has not been repeated or independently re-run; the current production build and public-page verification remain separate release evidence.
+
+
+## Analytics instrumentation verification — 2026-12-04
+- [VERIFIED] Current production deployment list shows Worker `oxford-finance-hub-v3-production` deployment `274407e5-e226-4848-b655-d41593ae1acf`, created 2026-12-04 10:50:34 UTC, with version `07272223-d105-45a2-8957-d8fb4cf361fd` (version 41) at 100% traffic.
+- [VERIFIED] The active deployed Worker bundle was inspected read-only. No GA4 Measurement ID, GTM container ID, `gtag()`, GTM loader, or Google Analytics collection endpoint was found.
+- [VERIFIED] Finance Hub source branch `fix/finance-hub-whatsapp-reference-format` remains at commit `464a26aaa0a2157b1fda3abd0e90f2eb1640891a`. Cloudflare identifies the current deployed Worker source as Wrangler and does not report a Git SHA; the active version-41 bundle has not been newly mapped to a Git commit in this check.
+- [VERIFIED] Cloudflare RUM page-load records exist for the Finance Hub hostname. The RUM dataset does not contain city or region dimensions and is subject to Cloudflare Free-plan EEA/UK/CH exclusions.
+- [PENDING] Verify whether a GA4 property/web stream already exists for `finance.oxfordbusinessgroup.co.za`; source-code absence is not evidence that no Google property exists.
+- [PENDING] Add direct Google Analytics Data API reporting only after a read-only Google identity is authorised and the Finance Hub privacy disclosure is reviewed.
+- [NO CHANGE] This investigation did not deploy or alter the Finance Hub Worker, its bindings/secrets, routes, application behaviour, D1 database, document storage, or Google properties. All Cloudflare analytics/deployment inspection was read-only; only this repository state record was updated.
