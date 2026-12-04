@@ -16,6 +16,7 @@ import { getDocumentChecklist } from '@/lib/finance-config'
 import {
   createLocalDraftForm,
   findFirstInvalidApplicationStep,
+  validatePendingDocumentFile,
   type ApplicationForm,
 } from './ApplicationWizard'
 
@@ -61,6 +62,22 @@ const completeIndividualApplication: ApplicationForm = {
   consentCreditCheck: true,
   consentMarketing: false,
 }
+
+
+describe('pending application document selection', () => {
+  it('accepts PDF, JPEG and PNG files within the 4 MB limit', () => {
+    expect(validatePendingDocumentFile({ size: 1024, type: 'application/pdf' })).toBeNull()
+    expect(validatePendingDocumentFile({ size: 1024, type: 'image/jpeg' })).toBeNull()
+    expect(validatePendingDocumentFile({ size: 1024, type: 'image/png' })).toBeNull()
+    expect(validatePendingDocumentFile({ size: 4 * 1024 * 1024, type: 'application/pdf' })).toBeNull()
+  })
+
+  it('rejects files over 4 MB, empty files and unsupported formats', () => {
+    expect(validatePendingDocumentFile({ size: 4 * 1024 * 1024 + 1, type: 'application/pdf' })).toContain('4 MB')
+    expect(validatePendingDocumentFile({ size: 0, type: 'image/png' })).toContain('4 MB')
+    expect(validatePendingDocumentFile({ size: 1024, type: 'text/plain' })).toContain('Only PDF, JPEG and PNG')
+  })
+})
 
 describe('complete application validation', () => {
 
