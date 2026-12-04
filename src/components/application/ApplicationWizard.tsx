@@ -9,10 +9,8 @@ import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { PreviewNotice } from '@/components/site/PreviewNotice'
 import {
   applicantTypes,
-  documentCollectionNotice,
   financeCategories,
   getCategory,
   getDocumentChecklist,
@@ -141,6 +139,19 @@ function removeStoredDraft(): boolean {
 
 type Errors = Partial<Record<string, string>>
 
+const MAX_APPLICATION_DOCUMENT_BYTES = 4 * 1024 * 1024
+const ACCEPTED_APPLICATION_DOCUMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const
+
+export function validatePendingDocumentFile(file: Pick<File, 'size' | 'type'>): string | null {
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_APPLICATION_DOCUMENT_BYTES) {
+    return 'Files must be between 1 byte and 4 MB.'
+  }
+  if (!ACCEPTED_APPLICATION_DOCUMENT_TYPES.includes(file.type as typeof ACCEPTED_APPLICATION_DOCUMENT_TYPES[number])) {
+    return 'Only PDF, JPEG and PNG files are accepted.'
+  }
+  return null
+}
+
 const required = (v: string) => v.trim().length > 0
 const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())
 const phoneOk = (v: string) => /^[+()\d\s-]{9,}$/.test(v.trim())
@@ -264,7 +275,8 @@ export function ApplicationWizard({
   const [submittedRef, setSubmittedRef] = useState<string | null>(null)
   const [restoredDraft, setRestoredDraft] = useState(false)
   const [serverDraftId, setServerDraftId] = useState<string | null>(initialDraftId ?? null)
-  const [assetCatalogue, setAssetCatalogue] = useState<{
+  const [pendingDocuments, setPendingDocuments] = useState<Array<{ documentKey: string; file: File }>>([])
+  const [assetCatalogue, setAssetCatalogue = useState<{
     industries: Array<{ id: string; name: string; description: string; sortOrder: number }>
     categories: Array<{ id: string; industryId: string; financeCategory: FinanceCategoryId; name: string; description: string; sortOrder: number }>
     types: Array<{ id: string; categoryId: string; name: string; description: string; sortOrder: number }>
@@ -272,6 +284,25 @@ export function ApplicationWizard({
   const [assetCatalogueLoading, setAssetCatalogueLoading] = useState(true)
   const idempotencyKey = useRef<string | null>(null)
   const topRef = useRef<HTMLDivElement>(null)
+
+  const selectPendingDocuments = (documentKey: string, files: File[]) => {
+    const validFiles: File[] = []
+    const invalidFiles: string[] = []
+    for (const file of files) {
+      const error = validatePendingDocumentFile(file)
+      if (error) invalidFiles.push(`${file.name}: ${error}`)
+      else validFiles.push(file)
+    }
+    if (invalidFiles.length) {
+      toast.error('Some files were not added', { description: invalidFiles.slice(0, 3).join(' ') })
+    }
+    if (validFiles.length) {
+      setPendingDocuments((current) => [
+        ...current.filter((item) => item.documentKey !== documentKey),
+        ...validFiles.map((file) => ({ documentKey, file })),
+      ])
+    }
+  }
 
   const steps = useMemo(() => stepsFor(form.applicantType), [form.applicantType])
   const step = steps[stepIndex]
@@ -489,6 +520,40 @@ export function ApplicationWizard({
           sourceApplicationId: initialApplicationId,
         },
       })
+
+      // The application ID is created by the trusted submission transaction.
+      // Upload only afterwards so files cannot be attached to a guessed or
+      // browser-created application identifier.
+      if (pendingDocuments.length && result.applicationId) {
+        let uploaded = 0
+        const failed: string[] = []
+        for (const item of pendingDocuments) {
+          try {
+            const body = new FormData()
+            body.set('applicationId', result.applicationId)
+            body.set('documentKey', item.documentKey)
+            body.set('file', item.file)
+            const response = await fetch('/api/oxford-api?action=upload-document', {
+              method: 'POST',
+              body,
+              cache: 'no-store',
+            })
+            const payload = await response.json() as { error?: string }
+            if (!response.ok) throw new Error(payload.error || 'Upload failed.')
+            uploaded += 1
+          } catch {
+            failed.push(item.file.name)
+          }
+        }
+        if (failed.length) {
+          toast.error(`${uploaded} of ${pendingDocuments.length} documents uploaded`, {
+            description: `The remaining files can be uploaded from your application dashboard: ${failed.slice(0, 4).join(', ')}.`,
+          })
+        } else {
+          toast.success(`${uploaded} supporting document${uploaded === 1 ? '' : 's'} uploaded securely.`)
+        }
+        setPendingDocuments([])
+      }
       removeStoredDraft()
       setServerDraftId(null)
       setSubmittedRef(result.reference)
@@ -575,7 +640,7 @@ export function ApplicationWizard({
           {step.id === 'identity' && <IdentityStep form={form} errors={errors} update={update} setErrors={setErrors} />}
           {step.id === 'financial' && <FinancialStep form={form} errors={errors} update={update} />}
           {step.id === 'finance' && <FinanceStep form={form} errors={errors} update={update} catalogue={assetCatalogue} catalogueLoading={assetCatalogueLoading} />}
-          {step.id === 'documents' && <DocumentsStep form={form} />}
+          {step.id === 'documents' && <DocumentsStep form={form} pendingDocuments={pendingDocuments} onFilesSelected={selectPendingDocuments} />}
           {step.id === 'review' && <ReviewStep form={form} errors={errors} update={update} goTo={setStepIndex} />}
 
           <div className="mt-10 flex flex-col-reverse gap-3 border-t border-border pt-6 sm:flex-row sm:justify-between">
@@ -922,7 +987,11 @@ function FinanceStep({
   )
 }
 
-function DocumentsStep({ form }: { form: ApplicationForm }) {
+function DocumentsStep({ form, pendingDocuments, onFilesSelected }: {
+  form: ApplicationForm
+  pendingDocuments: Array<{ documentKey: string; file: File }>
+  onFilesSelected: (documentKey: string, files: File[]) => void
+}) {
   const list = getDocumentChecklist(form.applicantType ?? 'individual', form.category ?? 'other', form.entityType)
   return (
     <div className="space-y-6">
@@ -936,18 +1005,36 @@ function DocumentsStep({ form }: { form: ApplicationForm }) {
         {list.map((d) => (
           <li key={d.id} className="flex items-start gap-4 p-4">
             <FileText className="mt-0.5 size-5 shrink-0 text-gold" aria-hidden="true" />
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{d.label}</p>
               {d.note && <p className="mt-0.5 text-xs text-muted-foreground">{d.note}</p>}
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                aria-label={`Choose ${d.label}`}
+                onChange={(event) => {
+                  onFilesSelected(d.id, Array.from(event.currentTarget.files ?? []))
+                  event.currentTarget.value = ''
+                }}
+                className="mt-3 block w-full text-xs text-muted-foreground file:mr-3 file:rounded-sm file:border file:border-border file:bg-card file:px-3 file:py-2"
+              />
+              {pendingDocuments.filter((item) => item.documentKey === d.id).map((item) => (
+                <p key={`${item.file.name}-${item.file.size}-${item.file.lastModified}`} className="mt-1 break-all text-xs text-gold">
+                  Selected: {item.file.name} · {Math.ceil(item.file.size / 1024)} KB
+                </p>
+              ))}
             </div>
-            <span className={cn('text-xs', d.required ? 'text-gold' : 'text-muted-foreground')}>{d.required ? 'Required' : 'If applicable'}</span>
+            <span className={cn('shrink-0 text-xs', d.required ? 'text-gold' : 'text-muted-foreground')}>{d.required ? 'Required' : 'If applicable'}</span>
           </li>
         ))}
       </ul>
-      <PreviewNotice>
-        <strong className="font-semibold">Secure upload is not yet open.</strong> {documentCollectionNotice} Our office will
-        request documents through a private channel once your application has been reviewed.
-      </PreviewNotice>
+      <div className="rounded-sm border border-border bg-card p-4 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Upload supporting documents with your application</p>
+        <p className="mt-1">Choose PDF, JPG or PNG files up to 4 MB each. Files selected here are held only in this page until you submit. They are then uploaded to Oxford's private document storage and linked to your application.</p>
+        <p className="mt-2">If you save a draft or leave this page, reselect the files when you resume. Do not email identity documents or bank statements.</p>
+        <p className="mt-2 font-medium text-foreground">{pendingDocuments.length} file{pendingDocuments.length === 1 ? '' : 's'} selected</p>
+      </div>
     </div>
   )
 }
