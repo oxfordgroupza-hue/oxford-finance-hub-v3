@@ -148,7 +148,7 @@ export function CustomerDashboard({ applications, drafts, supportRequests }: { a
 
       <section aria-labelledby="drafts-h" className="rounded-sm border border-border bg-card p-6">
         <h2 id="drafts-h" className="flex items-center gap-2 text-2xl"><FilePen className="size-5 text-gold" /> Saved drafts</h2>
-        {drafts.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Online application and draft saving services are temporarily paused. Existing application records remain available in this dashboard.</p> : (
+        {drafts.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">You do not have any saved drafts. You can start a new application whenever you are ready.</p> : (
           <>
           <ul className="mt-5 space-y-4">
             {drafts.map((draft) => (
