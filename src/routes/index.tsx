@@ -239,7 +239,7 @@ function Home() {
                 <h3 className="mt-4 text-2xl font-medium">{c.name}</h3>
                 <p className="mt-2 text-sm text-muted-foreground">{c.short}</p>
                 <span className="mt-5 inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-gold uppercase">
-                  {previewApplicationsEnabled ? 'Start test application' : 'Applications paused'} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
+                  {previewApplicationsEnabled ? 'Start test application' : productionApplicationsEnabled ? 'Start application' : 'Applications paused'} <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-1" />
                 </span>
               </div>
             </Link>
