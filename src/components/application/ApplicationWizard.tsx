@@ -276,7 +276,7 @@ export function ApplicationWizard({
   const [restoredDraft, setRestoredDraft] = useState(false)
   const [serverDraftId, setServerDraftId] = useState<string | null>(initialDraftId ?? null)
   const [pendingDocuments, setPendingDocuments] = useState<Array<{ documentKey: string; file: File }>>([])
-  const [assetCatalogue, setAssetCatalogue = useState<{
+  const [assetCatalogue, setAssetCatalogue] = useState<{
     industries: Array<{ id: string; name: string; description: string; sortOrder: number }>
     categories: Array<{ id: string; industryId: string; financeCategory: FinanceCategoryId; name: string; description: string; sortOrder: number }>
     types: Array<{ id: string; categoryId: string; name: string; description: string; sortOrder: number }>
