@@ -395,19 +395,38 @@ Required correction:
 - Preserve existing object references during migration: inventory current metadata and objects, design a controlled copy-and-verify migration, and retain rollback/reconciliation. Do not rename or delete live objects as part of the code-only fix.
 - Add tests asserting object keys contain no applicant name, business name, email, ID number or other submitted form values, and verify access remains bound to the application/customer/partner scope.
 
-### F-019 — Per-application document limit is vulnerable to concurrent upload races
-**Severity:** Medium (data integrity / resource control)  
-**Status:** Confirmed from upload transaction sequence; concurrent reproduction outstanding
+### F-019 — Per-application document limit: earlier audit conclusion corrected
+**Severity:** Resolved by existing database migration; schema representation needs alignment  
+**Status:** The earlier finding that no atomic enforcement exists was incorrect and is withdrawn.
 
 Evidence:
-- `src/lib/cloudflare-document-api.ts` counts existing `application_documents` rows before uploading the object and before inserting document metadata.
-- The count and later insert are not protected by a per-application lock, serializable transaction, or database constraint enforcing the 20-document ceiling.
-- Multiple simultaneous uploads can each observe fewer than 20 existing rows and then all insert, exceeding `MAX_DOCUMENTS_PER_APPLICATION`.
+- `netlify/database/migrations/20261110230000_m16_document_upload_limit.sql` creates `enforce_application_document_limit()` and a `BEFORE INSERT` trigger on `application_documents`.
+- The trigger locks the parent `finance_applications` row using `SELECT ... FOR UPDATE`, counts existing documents for that application after acquiring the lock, and rejects an insert when the count is already 20.
+- `db/schema.ts` does not represent this trigger because Drizzle's table declaration does not encode the custom trigger. The migration remains the authoritative evidence that the database-level guard was designed and added.
+- The API's preflight count is therefore an early user-facing rejection, not the concurrency control.
+
+Required follow-up:
+- Preserve the M16 trigger and migration unchanged.
+- Add a migration/schema verification test or documented schema invariant so future schema regeneration cannot silently omit the trigger.
+- Verify the M16 migration is present in the target database's migration ledger and run a concurrent insert test against an isolated preview database before release. This audit did not query or mutate the live database.
+- Do not add a second competing limit mechanism unless the existing trigger is proven absent or defective.
+
+### F-020 — Stale upload recovery can overlap an earlier upload and delete its object
+**Severity:** Medium (document availability / retry integrity)  
+**Status:** Confirmed race condition from source sequence; runtime reproduction outstanding
+
+Evidence:
+- `src/lib/cloudflare-document-api.ts` uses a deterministic object path derived from application reference, document type and content hash; the integration operation idempotency key is also deterministic for the same application, document type and hash.
+- An operation left in `pending` can be reclaimed when its `updatedAt` is older than 15 minutes. The reclaim update checks the stored status and timestamp but does not prove the original worker has stopped.
+- Both the original worker and the reclaimed worker can therefore continue against the same object key. The upload uses `x-upsert: true`.
+- If one worker subsequently fails metadata persistence, its catch block unconditionally deletes that shared object key. It can delete the object successfully uploaded by the other worker, even if the other worker has completed or is about to complete metadata persistence.
+- The unique `integration_operations.idempotency_key` index prevents ordinary duplicate operation creation, but the stale-recovery path deliberately permits a second attempt after the timeout; it is not a fencing mechanism.
 
 Impact:
-- The stated maximum of 20 documents per application is not guaranteed under concurrent requests. This can exceed the intended storage/resource limit and complicate application review.
+- A successful retry can lose its stored document object if an earlier, delayed attempt later enters cleanup. Depending on timing, Neon metadata may point to a missing object.
 
 Required correction:
-- Enforce the limit atomically in the authoritative database, for example by locking a stable application row inside a transaction before reserving/inserting a document slot, or by introducing a concurrency-safe reservation counter with constraints and reconciliation.
-- Coordinate object upload and metadata persistence so failed reservations and orphaned objects are recoverable.
-- Add concurrency tests that launch more than 20 simultaneous uploads and prove no application can exceed the configured cap. Do not rely on a client-side count or a preflight query.
+- Introduce a true attempt/fencing token or lease generation. Every upload attempt must have a unique object key, and only the attempt that owns the current lease may finalise or clean up its own object.
+- Never let an older attempt delete an object belonging to a newer attempt. Prefer unique per-attempt object keys followed by an atomic metadata pointer update, with orphan reconciliation for abandoned attempts.
+- Add deterministic failure-injection tests covering stale reclaim, late original completion, metadata failure, and cleanup ordering.
+- Keep existing stored objects untouched until a controlled migration and reconciliation plan is approved.
