@@ -430,3 +430,24 @@ Required correction:
 - Never let an older attempt delete an object belonging to a newer attempt. Prefer unique per-attempt object keys followed by an atomic metadata pointer update, with orphan reconciliation for abandoned attempts.
 - Add deterministic failure-injection tests covering stale reclaim, late original completion, metadata failure, and cleanup ordering.
 - Keep existing stored objects untouched until a controlled migration and reconciliation plan is approved.
+
+### F-021 — Authentication and recovery endpoints lack application-level rate limiting
+**Severity:** High (account security / service abuse)  
+**Status:** Confirmed in the inspected authentication server functions; edge-level protection not verified
+
+Evidence:
+- `src/lib/auth.ts` implements `loginWithPassword`, `registerCustomer`, `requestPasswordRecovery`, `completePasswordRecovery` and `verifyCustomerEmail`.
+- Login increments `auth_credentials.failed_attempts` and applies a 15-minute account lock after eight failed attempts. This is useful per-account protection, but the check-then-increment flow is not an IP/device/network rate limiter and concurrent requests can race around the threshold.
+- Recovery and verification requests create or replace one-time challenges and can trigger Brevo delivery. The inspected handlers contain no per-account, per-IP, per-device or global request throttling, nor a cooldown or abuse budget.
+- No application-level request-rate limiter is visible in these handlers. Cloudflare WAF/rate-limiting rules may exist outside the repository; their configuration and effective coverage were not available in this source audit.
+
+Impact:
+- Attackers can distribute password guesses across accounts, create repeated recovery/verification email traffic, and impose avoidable load or delivery costs. Per-account lockout alone does not adequately constrain distributed abuse and can also be abused to temporarily lock a targeted account.
+
+Required correction:
+- Add server-enforced rate limits for login, registration, recovery and verification, using trusted Cloudflare request metadata and privacy-minimised identifiers. Combine IP/network and account-keyed buckets; do not trust client-supplied forwarding headers unless set by the platform.
+- Add recovery/verification resend cooldowns, bounded challenge issuance and alerting for abnormal patterns. Preserve generic public responses to avoid account enumeration.
+- Ensure counters are atomic and shared across Worker instances (for example, a suitable Cloudflare-native coordination/storage primitive); an in-memory Map is not sufficient.
+- Confirm Cloudflare edge rules and application limits complement rather than replace each other. Add tests for distributed attempts, concurrent requests, cooldowns, expiry and generic responses.
+- Do not introduce a paid dependency; assess R0-compatible Cloudflare capabilities and their current account limits before implementation.
+
