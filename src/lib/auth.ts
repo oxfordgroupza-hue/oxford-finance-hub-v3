@@ -409,17 +409,14 @@ export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handle
 
   // A partner registration suspension must block every protected partner
   // workspace/server action, not only intake creation and document uploads.
-  const [activePartnerRegistration] = account.accountType === 'partner'
-    ? await db.select({ id: partnerRegistrations.id })
+  const [latestPartnerRegistration] = account.accountType === 'partner'
+    ? await db.select({ id: partnerRegistrations.id, status: partnerRegistrations.status })
         .from(partnerRegistrations)
-        .where(and(
-          eq(partnerRegistrations.userId, account.id),
-          eq(partnerRegistrations.status, 'Approved'),
-        ))
+        .where(eq(partnerRegistrations.userId, account.id))
         .orderBy(desc(partnerRegistrations.createdAt))
         .limit(1)
     : [null]
-  const partnerRegistrationBlocked = account.accountType === 'partner' && !activePartnerRegistration
+  const partnerRegistrationBlocked = account.accountType === 'partner' && latestPartnerRegistration?.status !== 'Approved'
 
   return {
     authenticated: true as const,
