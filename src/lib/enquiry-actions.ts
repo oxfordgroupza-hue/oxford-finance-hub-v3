@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../../db'
 import { auditEvents, notifications, partnerRegistrations, supportRequests, users } from '../../db/schema'
@@ -50,7 +50,7 @@ export const submitEnquiry = createServerFn({ method: 'POST' })
         status: partnerRegistrations.status,
       }).from(partnerRegistrations)
         .where(eq(partnerRegistrations.userId, linkedUserId))
-        .orderBy(partnerRegistrations.createdAt)
+        .orderBy(desc(partnerRegistrations.createdAt))
         .limit(1)
       if (existingRegistration && existingRegistration.status !== 'Declined') {
         throw new Error('A partner registration already exists for this account. Contact the Oxford office to update or reinstate it instead of creating a duplicate.')
