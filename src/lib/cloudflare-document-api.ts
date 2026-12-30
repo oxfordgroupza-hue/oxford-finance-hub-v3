@@ -429,8 +429,9 @@ export async function handleCloudflareOxfordApi(request: Request) {
           }).where(and(
             eq(integrationOperations.id, retry.id),
             eq(integrationOperations.status, 'failed'),
-          )).returning({ id: integrationOperations.id })
+          )).returning({ id: integrationOperations.id, attempts: integrationOperations.attempts })
           operationId = claimed?.id ?? null
+          operationAttempt = claimed?.attempts ?? null
         }
         if (!operationId) throw new HttpError('This document is already being processed. Please wait before retrying.', 409)
       }
