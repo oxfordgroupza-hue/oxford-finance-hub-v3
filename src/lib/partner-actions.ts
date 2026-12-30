@@ -153,11 +153,15 @@ export const decidePartnerRegistration = createServerFn({ method: 'POST' })
           roleId: partnerRoleId,
           assignedBy: actorUserId,
         }).onConflictDoNothing()
-        await tx.update(partnerRegistrations).set({
+        const [updatedRegistration] = await tx.update(partnerRegistrations).set({
           status: 'Approved',
           referralCode: approvedReferralCode,
           updatedAt: new Date(),
-        }).where(eq(partnerRegistrations.id, registrationId))
+        }).where(and(
+          eq(partnerRegistrations.id, registrationId),
+          eq(partnerRegistrations.status, previousStatus),
+        )).returning({ id: partnerRegistrations.id })
+        if (!updatedRegistration) throw new Error('This partner registration changed while you were processing it. Refresh the partner record and try again.')
         await tx.insert(auditEvents).values({
           actorUserId,
           event: 'partner.registration_approved',
@@ -170,10 +174,14 @@ export const decidePartnerRegistration = createServerFn({ method: 'POST' })
     }
 
     await db.transaction(async (tx) => {
-      await tx.update(partnerRegistrations).set({
+      const [updatedRegistration] = await tx.update(partnerRegistrations).set({
         status: data.status,
         updatedAt: new Date(),
-      }).where(eq(partnerRegistrations.id, registrationId))
+      }).where(and(
+        eq(partnerRegistrations.id, registrationId),
+        eq(partnerRegistrations.status, previousStatus),
+      )).returning({ id: partnerRegistrations.id })
+      if (!updatedRegistration) throw new Error('This partner registration changed while you were processing it. Refresh the partner record and try again.')
       await tx.insert(auditEvents).values({
         actorUserId,
         event: data.status === 'Declined' ? 'partner.registration_declined' : 'partner.registration_suspended',
