@@ -22,7 +22,6 @@ import { evaluateEffectivePermissions } from '../../src/lib/access-control'
 import { isPartnerDocumentTypeAllowed } from '../../src/lib/partner-document-permissions'
 import { requiredDocumentUploadPermission } from '../../src/lib/document-upload-authorization'
 import { applicationDocumentStoragePath } from '../../src/lib/application-document-storage'
-import { decryptApplicantData } from '../../src/lib/pii-crypto.server'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
 import { isApplicationProcessingEnabled, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
@@ -417,8 +416,9 @@ export async function handleCloudflareOxfordApi(request: Request) {
             eq(integrationOperations.id, retry.id),
             eq(integrationOperations.status, 'pending'),
             lt(integrationOperations.updatedAt, staleBefore),
-          )).returning({ id: integrationOperations.id })
+          )).returning({ id: integrationOperations.id, attempts: integrationOperations.attempts })
           operationId = claimed?.id ?? null
+          operationAttempt = claimed?.attempts ?? null
         }
         if (retry?.status === 'failed' && retry.attempts < 5) {
           const [claimed] = await db.update(integrationOperations).set({
