@@ -177,7 +177,7 @@ export const verifyCustomerEmail = createServerFn({ method: 'POST' })
 
 export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handler(async () => {
   const [
-    { and, eq, gt, isNull, ne },
+    { and, desc, eq, gt, isNull, ne },
     { db },
     schema,
     { canBootstrapInitialSuperAdmin, evaluateEffectivePermissions, isSuspended, permissionCatalogue, roleTemplates, SUPER_ADMIN_ROLE_KEY },
@@ -190,6 +190,7 @@ export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handle
 
   const {
     permissions,
+    partnerRegistrations,
     auditEvents,
     permissionAuditLog,
     rolePermissions,
@@ -406,6 +407,20 @@ export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handle
     suspensions,
   }, authorizationTime)
 
+  // A partner registration suspension must block every protected partner
+  // workspace/server action, not only intake creation and document uploads.
+  const [activePartnerRegistration] = account.accountType === 'partner'
+    ? await db.select({ id: partnerRegistrations.id })
+        .from(partnerRegistrations)
+        .where(and(
+          eq(partnerRegistrations.userId, account.id),
+          eq(partnerRegistrations.status, 'Approved'),
+        ))
+        .orderBy(desc(partnerRegistrations.createdAt))
+        .limit(1)
+    : [null]
+  const partnerRegistrationBlocked = account.accountType === 'partner' && !activePartnerRegistration
+
   return {
     authenticated: true as const,
     provisioned: true as const,
@@ -418,6 +433,6 @@ export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handle
     },
     permissions: [...effective.permissions],
     isSuperAdmin: effective.isSuperAdmin,
-    blocked: effective.blocked,
+    blocked: effective.blocked || partnerRegistrationBlocked,
   }
 })
