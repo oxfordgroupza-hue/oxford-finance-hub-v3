@@ -1,0 +1,205 @@
+# OFH V3 — Functional Audit and Defect Register
+
+**Assessment date:** 30 December 2026  
+**Repository:** `oxfordgroupza-hue/oxford-finance-hub-v3`  
+**Assessment ref:** `feature/partner-assisted-intake-desktop-client-2026-12-30`  
+**Status:** Initial source-level audit; not a runtime or end-to-end acceptance report.  
+**Production impact:** None. This document records findings only; no application code, database, secrets, DNS, deployment or production settings were changed.
+
+## 1. Audit rules
+
+- Preserve the current V3 product and Cloudflare Workers + Neon PostgreSQL + Drizzle + private Supabase Storage architecture.
+- Never use Netlify. Any remaining Netlify package, plugin, adapter, migration path or build default is a defect to resolve safely.
+- Do not migrate core identity, application, partner, permission or audit data to Supabase.
+- No production deployment, production migration, live submission, real upload, external communication, settlement or payout during this audit.
+- A route or server function existing in source is not proof that the end-to-end feature works.
+- Every item must be classified as **working and accepted**, **implemented but unverified**, **defective**, **missing**, or **not yet inspected**. Do not upgrade a status without test evidence.
+
+## 2. Confirmed findings
+
+### F-001 — Office cannot create and provision a partner from scratch
+**Severity:** Critical functional gap  
+**Status:** Confirmed source gap
+
+Evidence:
+- `src/components/office/OfficeWorkspaceLive.tsx` has a Partner registrations view that lists registrations and offers approve/decline/suspend/reinstate actions. It has no office-side create-partner form or provisioning workflow.
+- `src/lib/partner-actions.ts` exports `decidePartnerRegistration`, but no office-side create-partner action was found in the inspected module.
+- Approval explicitly rejects a registration without `userId`, requiring the applicant to sign in and submit a registration again.
+- The `partners` permission catalogue includes `partners.create`, but the inspected UI/action flow does not implement office partner creation.
+
+Required correction:
+- Office-authorised staff must create a partner organisation/registration without requiring the partner to self-register first.
+- The office must invite/provision the first partner administrator through a secure, one-time, expiring invitation. Never set or send a default password.
+- The partner administrator must verify control of the invited email and establish their own credentials.
+- The operation must be transactional and auditable; retries must be idempotent and must not create duplicate partner accounts or organisations.
+- Preserve self-service partner applications as a separate onboarding path.
+- Do not grant a partner account office roles or office permissions.
+
+### F-002 — Partner model has no organisation / branch / agent hierarchy
+**Severity:** Critical functional gap  
+**Status:** Confirmed from inspected schema and partner workspace actions
+
+Evidence:
+- Existing `partner_registrations` associates one registration with at most one `userId`.
+- `referrals` attributes referrals to one `partnerUserId`.
+- `getPartnerWorkspaceData` looks up a registration by the current user's ID and filters referrals by that same user ID.
+- No organisation, branch, membership or partner invitation tables were found in the inspected schema.
+
+Required correction:
+- Add organisation, branch, membership and invitation entities additively.
+- Support partner owner/admin, branch manager and individual agent roles.
+- Permit one organisation to have multiple branches and many individually authenticated agents.
+- Attribute every referral and assisted application to organisation, optional branch and individual agent.
+- Preserve legacy registrations and referral history; do not guess mappings where the original relationship is ambiguous.
+
+### F-003 — Current partner referral starter is not onsite assisted completion
+**Severity:** Critical functional gap  
+**Status:** Confirmed source/specification gap
+
+Evidence:
+- Existing partner portal uses `PartnerReferralStarter` and minimal intake creation.
+- The partner starter intake is claimed by a verified applicant, who completes the protected application through their own account.
+- Existing flow does not let the partner agent capture and complete the application with the customer present, while preserving separate customer review, authorisation and declarations.
+- The design baseline explicitly records this limitation.
+
+Required correction:
+- Implement a distinct partner-assisted channel with customer authorisation, field-level actor attribution, customer review and customer-confirmed declarations before submission.
+- Partner must never impersonate the customer or self-certify the customer's declarations.
+- Customer self-service, partner referral invitation and onsite assisted application remain distinct channels.
+
+### F-004 — Default Vite configuration still invokes Netlify
+**Severity:** Critical architecture/build-control defect  
+**Status:** Confirmed source configuration
+
+Evidence:
+- `package.json` default `dev` and `build` scripts invoke plain `vite`.
+- `vite.config.ts` imports and installs `@netlify/vite-plugin-tanstack-start`.
+- `package.json` includes Netlify Identity, Database and Vite plugin packages.
+- `drizzle.config.ts` writes generated migrations to `./netlify/database/migrations`.
+- A separate `vite.cloudflare.config.ts` exists and the Cloudflare-specific scripts use it.
+
+Required correction:
+- Make the normal development, build, test and migration workflow Cloudflare/Neon-native.
+- Remove Netlify runtime/plugin/identity/database references and legacy migration output paths only after a dependency/reference audit and a verified Cloudflare build.
+- Preserve any required historical migration SQL by relocating it through a reviewed, non-destructive migration-baseline process. Do not delete history.
+- Add CI checks that fail if new Netlify references or deployment paths are introduced.
+- No Netlify tool, deployment, account or runtime is to be used.
+
+### F-005 — Partner administration UI is registration-centric, not lifecycle administration
+**Severity:** High functional gap  
+**Status:** Confirmed source/UI limitation
+
+Evidence:
+- The office partner panel exposes registration status and referral code, with approve/decline/suspend/reinstate controls.
+- No branch, agent, organisation-admin, invitation, membership or partner-account transfer management is present in the inspected panel.
+- Document-upload permission is separately restricted to Super Administrator.
+
+Required correction:
+- Build an office partner detail/workspace with organisation profile, administrators, branches, agents, invitations, commercial terms, permissions, referrals, applications, activity and audit history.
+- Keep privileged actions server-authorised, not merely hidden in the UI.
+
+### F-006 — Existing partner registration approval cannot complete an unlinked registration
+**Severity:** High workflow defect  
+**Status:** Confirmed source behaviour
+
+Evidence:
+- `decidePartnerRegistration` throws when `registration.userId` is null.
+- It requires the linked account to be active and of customer/partner account type, and requires email equality.
+- This is appropriate for a self-service registration linked to an existing user but blocks office-originated partner creation.
+
+Required correction:
+- Separate office-created partner provisioning from approval of a self-service registration.
+- Do not weaken the existing identity/email checks. Introduce a secure invitation and acceptance path.
+
+### F-007 — Partner permissions and actual scope require a full authorisation matrix
+**Severity:** High security/functional verification item  
+**Status:** Not yet accepted
+
+Evidence:
+- The permission catalogue defines partner self-service permissions, while partner queries currently scope referrals by `partnerUserId`.
+- Organisation-wide and branch-scoped access cannot be implemented reliably until membership and hierarchy exist.
+- Source presence alone does not prove every route and server function is protected.
+
+Required correction:
+- Build a direct-route and direct-server-function test matrix for all seven roles and account statuses.
+- Test guessed IDs, changed URL parameters, cross-organisation access, suspended/revoked agents, stale sessions and document download endpoints.
+- Derive partner organisation/branch scope from authenticated server-side membership, never from browser-supplied organisation IDs alone.
+
+### F-008 — Production readiness is not established by current documentation
+**Severity:** Critical release blocker  
+**Status:** Confirmed in repository documentation; current state must be refreshed
+
+Evidence:
+- `README.md`, `PLAN.md`, `docs/RELEASE_READINESS.md`, `docs/KNOWN_ISSUES.md` and `docs/TESTING.md` report that the platform is not ready for real submissions.
+- They record outstanding end-to-end authentication, application, document, notification, permissions, migration-baseline, backup/restore and recovery tests.
+- These documents have a November 2026 assessment date and refer to an older active branch/commit. They are not proof of the live state on 30 December.
+
+Required correction:
+- Reconcile the release evidence against the current branch, latest Cloudflare Preview build/deployment, Neon Preview, feature flags and actual test runs.
+- Do not enable public applications, uploads or communications until their acceptance gates pass.
+
+## 3. Broader functional audit matrix
+
+The following is the required audit coverage. Items not explicitly confirmed above remain **not yet inspected** or **not yet accepted**, not assumed missing.
+
+| Domain | Required audit and acceptance coverage |
+|---|---|
+| Public website and discovery | Public routes, content accuracy, finance product pages, accessibility, SEO metadata, robots/sitemap, contact forms, mobile rendering and dead links. |
+| Customer identity | Registration, email verification, login, recovery, password change, session expiry/revocation, account suspension, duplicate email and account lifecycle. |
+| Customer profile | Individual/business/sole proprietor, profile edit, duplicate detection, data minimisation, identity matching and customer ownership. |
+| Application origination | All applicant types and finance categories; validation; drafts; resume; idempotent submission; referral attribution; customer confirmation. |
+| Office intake | Create/edit/revoke/resend intake; invitation expiry; claim races; duplicate customer matching; conversion to owned application. |
+| Partner lifecycle | Office-created partners, self-service applications, approval, invitations, first admin, branches, agents, roles, permissions, suspension, reinstatement and offboarding. |
+| Assisted application | Onsite capture, customer authorisation, actor attribution, review, declarations, customer confirmation, interruption/resume and final submission. |
+| Application operations | Queue, filtering, assignment, reassignment, status transition rules, notes, outstanding-information requests, escalation, history and closure. |
+| Funder workflow | Funder/product catalogue, eligibility criteria, secure submission pack, submission evidence, decision capture, conditions, offers and customer response. |
+| Documents | Private storage, upload/download authorisation, MIME/signature checks, size/count limits, checksum, duplicate handling, expiry, verification, rejection, replacement, retries and orphan cleanup. |
+| Consent and privacy | Wording/version control, purpose limitation, proof of authorisation, data access/export/correction/deletion workflows, retention and incident handling. |
+| Communications | Verification/recovery/invitation emails, customer/partner notifications, templates, delivery status, retries, bounce/failure handling and recipient restrictions. |
+| Partner commercial terms | Versioning, draft/approval/activation, effective dates, historical snapshots, visibility controls and no confidential rates in public code. |
+| Settlements and payouts | Eligibility, reconciliation, adjustments, duplicate prevention, approval segregation, audit, statements and payout execution gates. |
+| Credit assessment | Human-review controls, ruleset versioning, evidence, reviewer attribution, reproducibility and no automated lending decision. |
+| Support and complaints | Intake, assignment, response, escalation, resolution, complaint categorisation, service-level monitoring and privacy controls. |
+| Reporting | Role-scoped dashboards, partner/branch/agent attribution, operational queues, exports, date filters, reconciliations and accurate definitions. |
+| Office administration | User provisioning, staff invitations, roles, permission overrides, suspension, audit review, settings and separation of duties. |
+| Desktop client | Windows x64 installer/EXE, signed/reproducible builds, secure auth, session revocation, updates, uninstall, diagnostics, printing and shared cloud records. |
+| Mobile experience | Responsive agent and customer flows, upload usability, session handling, interrupted connection recovery and accessibility. |
+| Security | Threat model, CSRF/origin, XSS, rate limits, brute-force controls, session security, secrets, dependency vulnerabilities, tenant isolation and audit integrity. |
+| Reliability and operations | Cloudflare deployment, health checks, logs/alerts, Neon migrations, backups, restore drills, idempotency, retries, incident runbooks and rollback. |
+| Compliance and governance | Qualified review of applicable South African privacy/financial obligations, notices, retention, complaints and actual operating procedures. No code-only compliance claim. |
+
+## 4. Release-blocking acceptance suites
+
+1. **Identity and account lifecycle:** synthetic end-to-end tests for customer, office, partner admin and agent.
+2. **Office partner provisioning:** create organisation, invite first administrator, accept invite, create branch, invite agent, revoke agent and verify audit events.
+3. **Self-service partner onboarding:** submit, review, request information, approve/decline, invite/link account and activate.
+4. **Partner isolation:** organisation A, organisation B, branch A1, agent A1; attempt every cross-scope read/write through UI, route and direct server function.
+5. **Customer origination:** all supported applicant-type × finance-category combinations, including save/resume and duplicate submission.
+6. **Assisted onsite origination:** agent capture, customer authorisation, customer review, customer declarations and confirmation, submission and audit replay.
+7. **Office operations:** assignment, status transitions, notes, documents, funder outcome and customer communication.
+8. **Documents:** dummy files only; MIME/signature/size/count checks, private access, expiry, retry, interrupted upload and recovery.
+9. **Notifications:** Preview recipient allowlist, successful delivery, provider failure, retries, duplicate suppression and dead-letter handling.
+10. **Desktop/browser parity:** same record opened and edited in both clients, concurrent edit conflict, agent revocation and update/rollback.
+11. **Resilience:** isolated Neon migration rehearsal, backup/restore, deployment rollback and feature-flag fail-closed behaviour.
+12. **Security regression:** all role/account-state combinations, session revocation, IDOR, CSRF/origin, rate limiting and audit completeness.
+
+## 5. Immediate implementation order
+
+1. Establish the exact current branch, commit, CI status, Preview deployment and environment gates. Reconcile stale release documentation.
+2. Resolve the Cloudflare-only build/configuration path without deleting historical migration evidence.
+3. Complete the existing admin/office lifecycle audit and partner provisioning design.
+4. Implement additive partner organisation/branch/membership/invitation model and office-created partner provisioning on an isolated feature branch.
+5. Implement customer-authorised assisted intake and end-to-end attribution.
+6. Repair and accept existing customer, office, partner, document and notification workflows.
+7. Build the Windows desktop client against the same Cloudflare API and Neon records.
+8. Complete all release-blocking test suites and operational recovery gates.
+9. Obtain separate approval before any production release.
+
+## 6. Explicit exclusions
+
+- No Netlify use, deployment, plugin invocation or new dependency.
+- No production change or migration in this audit.
+- No real customer/partner data or documents in Preview.
+- No automatic finance approval/decline, automated payouts or AI permission grants.
+- No assumption that a passing build proves workflow acceptance.
+- No claim of legal/regulatory compliance without qualified review.
