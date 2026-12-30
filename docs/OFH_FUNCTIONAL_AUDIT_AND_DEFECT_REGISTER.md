@@ -452,3 +452,24 @@ Required correction:
 - Confirm Cloudflare edge rules and application limits complement rather than replace each other. Add tests for distributed attempts, concurrent requests, cooldowns, expiry and generic responses.
 - Do not introduce a paid dependency; assess R0-compatible Cloudflare capabilities and their current account limits before implementation.
 
+### F-022 — Session lifecycle is not device-aware and session activity is not maintained
+**Severity:** Medium (multi-client usability, session governance and security operations)  
+**Status:** Confirmed in authentication source
+
+Evidence:
+- `src/lib/auth.ts`, `loginWithPassword`, revokes every unrevoked, unexpired session for the user before creating a new 12-hour session. A new login from a second browser or desktop client therefore invalidates the earlier client session.
+- `auth_sessions` has a `last_seen_at` column, but the inspected authentication/session code only sets it at session creation; no request path updates it.
+- The session table has no device/client label or session metadata, and no user-facing active-session list or selective session-revocation workflow was found in the inspected authentication routes.
+- The current 12-hour expiry is an absolute lifetime. There is no separate idle timeout based on actual activity because `last_seen_at` is not maintained.
+
+Impact:
+- A partner or office user moving between the Windows desktop client, cloud portal and mobile browser can unexpectedly invalidate another active session. This conflicts with the planned multi-client operating model unless the single-session rule is intentional and clearly communicated.
+- Operators and users cannot inspect which devices are signed in or selectively revoke a lost device. The unused activity timestamp gives misleading session telemetry and cannot support idle-expiry decisions.
+
+Required correction:
+- Define and document the intended session policy before desktop rollout: concurrent sessions per user/device, absolute lifetime, idle timeout, and reauthentication requirements for sensitive actions.
+- Add per-session opaque device identifiers and safe display metadata (client type, created time, last active time, approximate sign-in context only where privacy-approved); never store raw session tokens.
+- Update activity using a throttled, concurrency-safe server-side mechanism. Avoid a database write on every request; define an appropriate refresh interval.
+- Provide a session-management screen and selective revocation, including revoke-all-other-sessions and immediate invalidation after password reset, account disablement or security incident.
+- Add tests for simultaneous desktop/browser sessions, selective revocation, absolute expiry, idle expiry and suspension. Do not weaken account suspension or permission checks to achieve multi-session support.
+
