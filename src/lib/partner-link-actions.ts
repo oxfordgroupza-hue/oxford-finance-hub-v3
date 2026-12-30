@@ -35,6 +35,7 @@ export const linkMerchantPartnerToApplication = createServerFn({ method: 'POST' 
       }).from(financeApplications)
         .where(eq(financeApplications.id, data.applicationId))
         .limit(1)
+        .for('update')
       if (!application) throw new Error('Application not found.')
 
       const [partner] = await tx.select({
