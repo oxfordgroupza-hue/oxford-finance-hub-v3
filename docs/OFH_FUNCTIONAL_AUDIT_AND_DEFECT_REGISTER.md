@@ -333,3 +333,44 @@ Required correction:
 - If no supported caller remains, remove the helper, type, fixtures and obsolete tests in a dedicated change; if a caller remains, migrate it to the Cloudflare runtime gate and prove the equivalent behaviour.
 - Add a repository-level CI guard for active Netlify runtime/deployment dependencies while allowing explicitly labelled historical migration records where needed.
 - Run the full test suite and Cloudflare build after removal. Do not alter production configuration as part of this source change.
+
+
+### F-016 — Default development, build and migration configuration still selects Netlify
+**Severity:** Critical (release architecture / reproducibility)  
+**Status:** Confirmed in source; default-command execution not yet reproduced
+
+Evidence:
+- `package.json` maps `dev` to plain `vite dev` and `build` to plain `vite build`, without selecting the Cloudflare configuration.
+- Root `vite.config.ts` imports and registers `@netlify/vite-plugin-tanstack-start` and contains Netlify-specific runtime/build assumptions.
+- A separate `vite.cloudflare.config.ts` exists and registers `@cloudflare/vite-plugin`.
+- `drizzle.config.ts` writes generated migrations to `./netlify/database/migrations`.
+- `package.json` still declares Netlify Database and Identity dependencies and the Netlify Vite plugin.
+
+Impact:
+- Ordinary development/build commands and migration generation remain coupled to the prohibited platform. A successful Cloudflare-specific build does not establish that the repository's default commands are Cloudflare-native.
+- Migration files currently stored under the Netlify-named directory may be historical source-of-truth artefacts. Moving or regenerating them without checking applied migration history could break database lineage.
+
+Required correction:
+- Make the default `dev`, `build`, and preview commands use the Cloudflare Vite configuration; retain explicit Cloudflare commands only if they add a distinct documented purpose.
+- Inventory all imports and runtime uses of Netlify packages before removing dependencies; remove dead packages and lockfile entries after confirming no supported code path needs them.
+- Select a platform-neutral or Cloudflare-appropriate migration directory only after comparing the full migration history with the live/preview database migration ledger. Preserve immutable migration contents and identifiers.
+- Add a static CI guard that rejects active Netlify build plugins, runtime imports, deployment configuration and package dependencies, with a narrow allowlist for historical migration evidence and documentation.
+- Verify clean install, default dev/build, Cloudflare preview build, typecheck, lint and tests on the isolated branch. No production migration or deployment is authorised by this finding.
+
+### F-017 — Automated repository validation is disabled for normal pushes and pull requests
+**Severity:** High (release assurance)  
+**Status:** Confirmed in workflow configuration; current account billing restriction not independently verified
+
+Evidence:
+- `.github/workflows/validate.yml` declares only `workflow_dispatch`; it has no `push` or `pull_request` trigger.
+- The workflow comments identify Netlify Deploy Previews as the authoritative CI signal and say GitHub-hosted runners were blocked by an account billing/spending restriction.
+- The workflow runs `pnpm build`, which currently selects the Netlify-root `vite.config.ts`, rather than the Cloudflare-specific build.
+
+Impact:
+- Ordinary branch pushes and pull requests do not automatically execute this validation workflow. A manually started run can validate the wrong platform build. This leaves changes without a dependable, platform-aligned automated acceptance signal.
+
+Required correction:
+- Establish an available automated validation path that runs on pull requests and pushes to the feature/release branches, without Netlify.
+- Make the validation workflow explicitly run the Cloudflare build, typecheck, lint and tests; include the static no-Netlify guard.
+- Confirm GitHub Actions runner availability before relying on the workflow. If unavailable, document and configure a genuinely available alternative CI runner/provider that is not Netlify; do not mark checks as passing without an actual run.
+- Require successful automated checks and Cloudflare Preview acceptance before production release.
