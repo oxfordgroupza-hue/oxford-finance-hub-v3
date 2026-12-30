@@ -473,3 +473,20 @@ Required correction:
 - Provide a session-management screen and selective revocation, including revoke-all-other-sessions and immediate invalidation after password reset, account disablement or security incident.
 - Add tests for simultaneous desktop/browser sessions, selective revocation, absolute expiry, idle expiry and suspension. Do not weaken account suspension or permission checks to achieve multi-session support.
 
+### F-023 — Document download endpoint did not validate the signed URL origin
+**Severity:** Medium (trusted navigation boundary / document delivery integrity)  
+**Status:** Code correction implemented on the isolated feature branch; automated and storage-integration acceptance outstanding
+
+Evidence:
+- `src/lib/cloudflare-document-api.ts`, `download-document`, previously returned an absolute URL from the storage response unchanged whenever it began with `http`. It did not verify that the returned URL used HTTPS or belonged to the configured Supabase project origin.
+- The endpoint is responsible for returning a short-lived signed link to a browser or desktop client. The storage service is trusted infrastructure, but its response should still be validated at the application boundary.
+
+Impact:
+- A malformed response or storage configuration error could cause the client to navigate to an unexpected host or an insecure URL instead of the configured private-storage project. This weakens the trust boundary around a sensitive document-download flow.
+
+Required correction:
+- Implemented `src/lib/signed-document-url.ts`: signed URLs must resolve to HTTPS on the configured project origin, contain no embedded credentials, use the expected private bucket's signed-object path, and include a token.
+- Integrated validation into `download-document`; invalid responses now fail closed with HTTP 502 and a generic message.
+- Added unit tests for relative Supabase paths, valid same-origin absolute paths, and rejection of foreign origins, HTTP, embedded credentials, wrong buckets and missing tokens.
+- Full test execution and an isolated Preview storage download test remain outstanding. No production storage configuration or objects were changed.
+
