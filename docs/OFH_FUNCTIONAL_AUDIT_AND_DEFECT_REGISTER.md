@@ -313,3 +313,23 @@ Required correction:
 - Add an idempotency key for each create request and a safe duplicate-detection policy that does not expose applicant existence to unauthorised callers.
 - Add failure-injection tests for database/queue errors and retry tests proving a single logical intake and invitation are created.
 
+
+
+### F-015 — Netlify preview trust code and tests remain in the active Cloudflare security module
+**Severity:** Medium (configuration drift and security-maintenance risk)  
+**Status:** Confirmed in source; runtime impact not established
+
+Evidence:
+- `src/lib/document-storage-security.ts` still exports `NetlifyRuntimeContext` and `isApprovedDeployPreviewRequest`, which explicitly trust a Netlify deploy-preview context and `*.netlify.app` hostname.
+- `src/lib/document-storage-security.test.ts` still contains a dedicated Netlify preview-gate test suite and Netlify preview URL fixtures.
+- The same module also contains the Cloudflare preview and production host gates used by current Cloudflare-oriented server workflows.
+
+Impact:
+- The active security module and test suite describe two incompatible deployment trust models. This increases the risk of a future caller accidentally reintroducing a prohibited runtime path and makes it harder to establish a single authoritative deployment boundary.
+- The presence of the helper alone does not prove that a live route currently calls it; caller inventory and build/runtime tracing are required before removal.
+
+Required correction:
+- Inventory all imports and callers of the Netlify helper and related types.
+- If no supported caller remains, remove the helper, type, fixtures and obsolete tests in a dedicated change; if a caller remains, migrate it to the Cloudflare runtime gate and prove the equivalent behaviour.
+- Add a repository-level CI guard for active Netlify runtime/deployment dependencies while allowing explicitly labelled historical migration records where needed.
+- Run the full test suite and Cloudflare build after removal. Do not alter production configuration as part of this source change.
