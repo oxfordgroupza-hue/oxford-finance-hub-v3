@@ -539,3 +539,36 @@ Correction and required follow-up:
 - Verify all referral creation paths remain in the same transaction as application creation/claim and that they cannot create a second referral for an existing application.
 - Add concurrency tests for two different partners linking the same application and verify exactly one referral wins. Validate commission/reporting queries against duplicate-free preview data before release.
 
+
+
+### F-027 — Partner administration is individual-account-centric; office cannot provision a partner organisation and its users
+**Severity:** Critical (partner onboarding, operational scalability and access governance)  
+**Status:** Confirmed by source inspection; implementation not started
+
+Evidence:
+- `db/schema.ts`, `partner_registrations`, contains one nullable `user_id` foreign key and no first-class partner organisation, branch, membership or partner-user invitation entities.
+- `src/lib/partner-actions.ts`, `decidePartnerRegistration`, can approve only a registration already linked to a signed-in user. Approval explicitly fails when `registration.userId` is null; it then converts that individual customer account to the partner account type and assigns the single `partner` role.
+- `src/lib/enquiry-actions.ts` requires a verified signed-in Oxford account whose email matches the submitted partner enquiry. The existing public partner intake is therefore not an office-created organisation onboarding workflow.
+- `src/components/office/OfficeWorkspaceLive.tsx`, Partners view, exposes approval only for registrations with a linked user. For an unlinked registration it tells staff that the applicant must sign in and submit again. The view has no office action to create a partner organisation, nominate and invite its first administrator, add branches, invite additional partner users or manage their organisation-scoped roles.
+- `db/schema.ts` already has generic `auth_challenges` with an `account_invitation` purpose, but source inspection of `src/lib/auth.ts` shows the implemented invitation/activation flow is not yet available for partner accounts. The existing email-verification activation endpoint explicitly activates only invited customer accounts.
+
+Impact:
+- OFH cannot onboard a dealer or supplier as an organisation independently of an individual registering themselves.
+- A dealer cannot reliably have multiple branches, administrators, sales agents or mobile users operating under one organisation with separate permissions and a common audit trail.
+- Staff turnover and role changes are difficult to govern because the partner relationship is effectively tied to one person's account.
+- The present design does not satisfy the approved requirement for office-created partner onboarding and partner-assisted customer applications completed onsite.
+
+Required correction:
+1. Introduce a first-class partner organisation entity while preserving existing `partner_registrations` rows and referral attribution. Existing registrations need a controlled compatibility mapping; do not repurpose or bulk-rewrite their user IDs.
+2. Add partner branches and explicit user-to-organisation memberships, with a nominated organisation administrator and branch-scoped membership where appropriate.
+3. Implement an office-controlled create/onboard workflow: create organisation record, capture legal/trading identity and primary contact, select partner type, assign internal owner, record due-diligence checklist/status, create first administrator invitation and audit every action.
+4. Implement secure, single-use, time-limited partner invitation acceptance using the existing challenge foundation, with explicit account-type and organisation-membership binding. Never email a password or activate an account merely because an invitation was created.
+5. Add partner administrator functions for inviting, disabling and assigning branch/role access to additional staff and mobile sales agents, subject to organisation-scoped permissions. Prevent partner administrators from granting office permissions or crossing organisation boundaries.
+6. Keep self-registration as an optional lead/application channel, but make it converge on the same organisation onboarding and approval lifecycle rather than remaining a separate account-conversion path.
+7. Support suspension, reinstatement and offboarding at both organisation and individual membership level. Revoke affected sessions and invitations as appropriate; preserve audit history and historical application/referral attribution.
+8. Add tests for cross-organisation isolation, first-admin bootstrap, duplicate invitations, expired/replayed invitations, branch access, role escalation, user departure, organisation suspension and legacy partner compatibility.
+9. Deliver the office workflow and partner workspace on the responsive cloud application first. The Windows desktop client must use the same central APIs, identity, permissions and records; it must not create a separate local partner database.
+
+Release gate:
+- No production schema migration or partner-account conversion until a reviewed migration plan has been tested against a copy of production data and all legacy referral and commercial-terms relationships have been reconciled.
+- Do not treat an office-created pending organisation as an approved partner or permit referral, customer-data or document access until the applicable checks and approvals are complete.
