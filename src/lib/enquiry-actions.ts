@@ -45,6 +45,16 @@ export const submitEnquiry = createServerFn({ method: 'POST' })
       const organisation = data.fields.organisation?.trim()
       const partnerType = data.fields.type?.trim()
       if (!organisation || !partnerType) throw new Error('Enter the organisation and partner type.')
+      const [existingRegistration] = await db.select({
+        id: partnerRegistrations.id,
+        status: partnerRegistrations.status,
+      }).from(partnerRegistrations)
+        .where(eq(partnerRegistrations.userId, linkedUserId))
+        .orderBy(partnerRegistrations.createdAt)
+        .limit(1)
+      if (existingRegistration && existingRegistration.status !== 'Declined') {
+        throw new Error('A partner registration already exists for this account. Contact the Oxford office to update or reinstate it instead of creating a duplicate.')
+      }
       const [registration] = await db.insert(partnerRegistrations).values({
         userId: linkedUserId,
         businessName: organisation,
