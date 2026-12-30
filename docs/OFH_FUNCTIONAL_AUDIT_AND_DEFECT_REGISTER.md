@@ -374,3 +374,40 @@ Required correction:
 - Make the validation workflow explicitly run the Cloudflare build, typecheck, lint and tests; include the static no-Netlify guard.
 - Confirm GitHub Actions runner availability before relying on the workflow. If unavailable, document and configure a genuinely available alternative CI runner/provider that is not Netlify; do not mark checks as passing without an actual run.
 - Require successful automated checks and Cloudflare Preview acceptance before production release.
+
+
+### F-018 — Private document object keys expose applicant names in the storage namespace
+**Severity:** High (personal-information minimisation and data exposure)  
+**Status:** Confirmed from active upload path and contradicted by the storage security standard
+
+Evidence:
+- `src/lib/application-document-storage.ts`, `applicantStoragePrefix`, constructs object keys as `Individual/<applicant name> - <application reference>` or `Business/<business name> - <application reference>`.
+- `src/lib/cloudflare-document-api.ts`, upload handler, decrypts applicant PII and passes the applicant's first/last name or business name into `applicationDocumentStoragePath`.
+- `docs/supabase-private-storage-setup.md` explicitly requires opaque object paths and says names, email addresses, ID numbers and other PII must never appear in them.
+
+Impact:
+- Applicant names and business names are copied into storage object keys. Even with a private bucket, these values can appear in storage administration screens, operational logs, backups, support diagnostics and metadata exports. This is unnecessary duplication of personal information and conflicts with the documented minimisation rule.
+- The current filename/path layout therefore does not meet the platform's own privacy design standard.
+
+Required correction:
+- Replace applicant-name/reference-based keys with opaque, non-PII identifiers, preferably application UUID plus document UUID or a cryptographically random object key. Keep human-readable filename and application association only in access-controlled Neon metadata.
+- Ensure the new path is generated server-side and cannot be supplied or overridden by the browser.
+- Preserve existing object references during migration: inventory current metadata and objects, design a controlled copy-and-verify migration, and retain rollback/reconciliation. Do not rename or delete live objects as part of the code-only fix.
+- Add tests asserting object keys contain no applicant name, business name, email, ID number or other submitted form values, and verify access remains bound to the application/customer/partner scope.
+
+### F-019 — Per-application document limit is vulnerable to concurrent upload races
+**Severity:** Medium (data integrity / resource control)  
+**Status:** Confirmed from upload transaction sequence; concurrent reproduction outstanding
+
+Evidence:
+- `src/lib/cloudflare-document-api.ts` counts existing `application_documents` rows before uploading the object and before inserting document metadata.
+- The count and later insert are not protected by a per-application lock, serializable transaction, or database constraint enforcing the 20-document ceiling.
+- Multiple simultaneous uploads can each observe fewer than 20 existing rows and then all insert, exceeding `MAX_DOCUMENTS_PER_APPLICATION`.
+
+Impact:
+- The stated maximum of 20 documents per application is not guaranteed under concurrent requests. This can exceed the intended storage/resource limit and complicate application review.
+
+Required correction:
+- Enforce the limit atomically in the authoritative database, for example by locking a stable application row inside a transaction before reserving/inserting a document slot, or by introducing a concurrency-safe reservation counter with constraints and reconciliation.
+- Coordinate object upload and metadata persistence so failed reservations and orphaned objects are recoverable.
+- Add concurrency tests that launch more than 20 simultaneous uploads and prove no application can exceed the configured cap. Do not rely on a client-side count or a preflight query.
