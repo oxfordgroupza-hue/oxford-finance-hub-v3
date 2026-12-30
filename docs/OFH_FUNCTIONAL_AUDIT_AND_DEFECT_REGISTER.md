@@ -378,7 +378,7 @@ Required correction:
 
 ### F-018 — Private document object keys expose applicant names in the storage namespace
 **Severity:** High (personal-information minimisation and data exposure)  
-**Status:** Confirmed from active upload path and contradicted by the storage security standard
+**Status:** Code correction implemented on the isolated feature branch; automated/runtime acceptance remains outstanding
 
 Evidence:
 - `src/lib/application-document-storage.ts`, `applicantStoragePrefix`, constructs object keys as `Individual/<applicant name> - <application reference>` or `Business/<business name> - <application reference>`.
@@ -390,10 +390,11 @@ Impact:
 - The current filename/path layout therefore does not meet the platform's own privacy design standard.
 
 Required correction:
-- Replace applicant-name/reference-based keys with opaque, non-PII identifiers, preferably application UUID plus document UUID or a cryptographically random object key. Keep human-readable filename and application association only in access-controlled Neon metadata.
-- Ensure the new path is generated server-side and cannot be supplied or overridden by the browser.
-- Preserve existing object references during migration: inventory current metadata and objects, design a controlled copy-and-verify migration, and retain rollback/reconciliation. Do not rename or delete live objects as part of the code-only fix.
-- Add tests asserting object keys contain no applicant name, business name, email, ID number or other submitted form values, and verify access remains bound to the application/customer/partner scope.
+- Implemented in `src/lib/application-document-storage.ts` and `src/lib/cloudflare-document-api.ts`: new uploads use `applications/<application UUID>/<document category>/<random object UUID>.<extension>`. Applicant names, business names, application references and submitted filenames are not inputs to the path helper.
+- The path is generated server-side. The original filename remains in access-controlled Neon document metadata.
+- Existing document rows retain their existing `storagePath`; download continues to resolve the stored path, so this code change does not rename, copy or delete existing objects.
+- Added unit tests for opaque keys, identifier validation and exclusion of representative PII values. Full typecheck, test suite and isolated storage integration verification remain outstanding.
+- Do not migrate existing object keys until inventory, copy-and-verify, rollback and reconciliation are approved.
 
 ### F-019 — Per-application document limit: earlier audit conclusion corrected
 **Severity:** Resolved by existing database migration; schema representation needs alignment  
@@ -413,7 +414,7 @@ Required follow-up:
 
 ### F-020 — Stale upload recovery can overlap an earlier upload and delete its object
 **Severity:** Medium (document availability / retry integrity)  
-**Status:** Confirmed race condition from source sequence; runtime reproduction outstanding
+**Status:** Code correction implemented on the isolated feature branch; concurrency/failure-injection acceptance remains outstanding
 
 Evidence:
 - `src/lib/cloudflare-document-api.ts` uses a deterministic object path derived from application reference, document type and content hash; the integration operation idempotency key is also deterministic for the same application, document type and hash.
@@ -426,10 +427,10 @@ Impact:
 - A successful retry can lose its stored document object if an earlier, delayed attempt later enters cleanup. Depending on timing, Neon metadata may point to a missing object.
 
 Required correction:
-- Introduce a true attempt/fencing token or lease generation. Every upload attempt must have a unique object key, and only the attempt that owns the current lease may finalise or clean up its own object.
-- Never let an older attempt delete an object belonging to a newer attempt. Prefer unique per-attempt object keys followed by an atomic metadata pointer update, with orphan reconciliation for abandoned attempts.
-- Add deterministic failure-injection tests covering stale reclaim, late original completion, metadata failure, and cleanup ordering.
-- Keep existing stored objects untouched until a controlled migration and reconciliation plan is approved.
+- Implemented in `src/lib/cloudflare-document-api.ts`: each claim records its attempt generation; stale recovery increments the generation and returns it to the worker. Finalisation conditionally changes the operation from `pending` to `completed` only when the worker's generation still matches, inside the same transaction as document metadata insertion.
+- Each worker writes to a fresh random object key. A failed worker deletes only its own key; it cannot overwrite or delete a later worker's object. Failure-state updates are also conditional on the worker's generation and pending status.
+- Added opaque path unit tests, but deterministic database/storage failure-injection tests for stale reclaim, late completion, transaction rollback and cleanup ordering remain outstanding. Runtime reproduction is also outstanding.
+- Existing stored objects and metadata paths are untouched; abandoned per-attempt objects require a future safe orphan-reconciliation process.
 
 ### F-021 — Authentication and recovery endpoints lack application-level rate limiting
 **Severity:** High (account security / service abuse)  
