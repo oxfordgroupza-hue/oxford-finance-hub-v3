@@ -490,3 +490,17 @@ Required correction:
 - Added unit tests for relative Supabase paths, valid same-origin absolute paths, and rejection of foreign origins, HTTP, embedded credentials, wrong buckets and missing tokens.
 - Full test execution and an isolated Preview storage download test remain outstanding. No production storage configuration or objects were changed.
 
+### F-024 — Concurrent partner approval, decline and suspension decisions can overwrite one another
+**Severity:** Medium (partner lifecycle integrity / audit correctness)  
+**Status:** Conditional-update correction implemented on the isolated feature branch; concurrency tests outstanding
+
+Evidence:
+- `src/lib/partner-actions.ts`, `decidePartnerRegistration`, originally read a partner registration's status before the transaction, then updated the row by registration ID alone.
+- Two office users could therefore make decisions from the same stale status. For example, approval and decline could both pass the pending-status checks, with the last write determining the final registration state even though the first action may already have changed the linked user account and role.
+- Audit events recorded the decision but did not prevent a stale decision from overwriting a newer one.
+
+Correction:
+- The approval, decline and suspension updates now include the previously read status in the database `WHERE` clause and require a returned row. If another decision has changed the registration first, the transaction fails and rolls back related account/role changes.
+- The user receives a refresh-and-retry message rather than a false success.
+- Add concurrent decision tests covering approve-vs-decline, approve-vs-suspend, duplicate approval and stale status handling. Run against an isolated test database; no production partner records were changed.
+
