@@ -1,22 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import {
-  applicantStoragePrefix,
-  applicationDocumentStoragePath,
-  documentStorageCategory,
-  BUSINESS_DOCUMENT_FOLDERS,
-  INDIVIDUAL_DOCUMENT_FOLDERS,
-  sanitizeStorageFolderName,
-} from './application-document-storage'
+import { applicationDocumentStoragePath, documentStorageCategory } from './application-document-storage'
 
-describe('application document storage layout', () => {
-  it('creates separate Individual and Business applicant folders with references', () => {
-    expect(applicantStoragePrefix({ applicantType: 'individual', applicantName: 'Ada Lovelace', applicationReference: 'OBG-261111-ABC123' }))
-      .toBe('Individual/Ada Lovelace - OBG-261111-ABC123')
-    expect(applicantStoragePrefix({ applicantType: 'business', applicantName: 'Oxford Trading (Pty) Ltd', applicationReference: 'OBG-261111-XYZ789' }))
-      .toBe('Business/Oxford Trading (Pty) Ltd - OBG-261111-XYZ789')
+describe('opaque application document storage keys', () => {
+  it('uses only an internal application ID, category and random object ID', () => {
+    expect(applicationDocumentStoragePath({
+      applicationId: '123e4567-e89b-12d3-a456-426614174000',
+      objectId: '123e4567-e89b-12d3-a456-426614174001',
+      documentType: 'id',
+      extension: 'pdf',
+    })).toBe('applications/123e4567-e89b-12d3-a456-426614174000/identity/123e4567-e89b-12d3-a456-426614174001.pdf')
   })
 
-  it('maps uploaded checklist items into the required folders', () => {
+  it('does not accept applicant names, application references or submitted filenames as path inputs', () => {
+    const input = {
+      applicationId: '123e4567-e89b-12d3-a456-426614174000',
+      objectId: '123e4567-e89b-12d3-a456-426614174001',
+      documentType: 'quote',
+      extension: 'png' as const,
+    }
+    const path = applicationDocumentStoragePath(input)
+    for (const sensitiveValue of ['Ada Lovelace', 'Oxford Trading', 'OBG-261111-ABC123', 'ada@example.com', '9001015009087', 'passport-scan.png']) {
+      expect(path).not.toContain(sensitiveValue)
+    }
+  })
+
+  it('maps supported document types to stable storage categories', () => {
     expect(documentStorageCategory('id')).toBe('identity')
     expect(documentStorageCategory('directors-id')).toBe('identity')
     expect(documentStorageCategory('address')).toBe('proof-of-address')
@@ -27,17 +35,14 @@ describe('application document storage layout', () => {
     expect(documentStorageCategory('unexpected')).toBe('additional-documents')
   })
 
-  it('includes the requested folder set for each applicant type', () => {
-    expect(INDIVIDUAL_DOCUMENT_FOLDERS).toContain('application-pdf')
-    expect(INDIVIDUAL_DOCUMENT_FOLDERS).not.toContain('business-documents')
-    expect(BUSINESS_DOCUMENT_FOLDERS).toContain('business-documents')
-  })
-
-  it('removes path traversal and unsafe filename characters', () => {
-    expect(sanitizeStorageFolderName('../../Ada/../Lovelace')).toBe('Ada Lovelace')
-    expect(applicationDocumentStoragePath({
-      applicantType: 'individual', applicantName: 'Ada Lovelace', applicationReference: 'OBG-123',
-      documentType: 'id', fileName: '../../identity scan.pdf',
-    })).toBe('Individual/Ada Lovelace - OBG-123/identity/identity-scan.pdf')
+  it('rejects malformed internal identifiers', () => {
+    expect(() => applicationDocumentStoragePath({
+      applicationId: 'not-an-id', objectId: '123e4567-e89b-12d3-a456-426614174001',
+      documentType: 'id', extension: 'pdf',
+    })).toThrow()
+    expect(() => applicationDocumentStoragePath({
+      applicationId: '123e4567-e89b-12d3-a456-426614174000', objectId: '../customer-name',
+      documentType: 'id', extension: 'pdf',
+    })).toThrow()
   })
 })
