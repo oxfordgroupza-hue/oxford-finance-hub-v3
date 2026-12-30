@@ -275,3 +275,41 @@ Required correction:
 - Search all user-facing UI, runbooks and scripts for remaining Netlify setup instructions; retain only clearly labelled historical migration evidence where necessary.
 - Add a repository check preventing new Netlify deployment/configuration instructions.
 
+
+
+### F-013 — Application consent records omit available request-context evidence
+**Severity:** Medium (privacy, dispute and auditability)  
+**Status:** Confirmed in source
+
+Evidence:
+- `db/schema.ts` defines nullable `ip_address` and `user_agent` fields on `consent_records`.
+- `src/lib/application-actions.ts`, `submitFinanceApplication`, inserts the five consent rows with application ID, customer ID, consent type, accepted value and wording version only. It does not populate either request-context field.
+- The same server function has access to the incoming request, but no request-context evidence is attached to the consent event.
+
+Impact:
+- OFH retains evidence of which consent types were accepted and which wording version was used, but loses two available context fields that may help investigate disputed or unauthorised submissions. IP and user-agent are not proof of identity or legal consent by themselves, and should be collected only under an approved privacy/retention policy.
+
+Required correction:
+- Decide with the privacy owner whether IP and user-agent should be collected for each consent event.
+- If approved, capture them server-side from trusted request headers, validate/normalise them, and apply documented retention and access controls.
+- Record a distinct consent wording version and effective date for each materially changed declaration; do not silently reuse a version when wording changes.
+- Add tests proving all required consent rows are recorded against the correct application/customer and that rejected or absent required consent blocks submission.
+
+### F-014 — Office and partner invitation creation is not atomic with notification queuing
+**Severity:** Medium (workflow integrity)  
+**Status:** Confirmed in source
+
+Evidence:
+- `src/lib/office-intake-actions.ts`, `createOfficeApplicantIntake`, first inserts an intake row, then separately inserts/queues its invitation notification. If notification queuing fails, the intake is left in `pending_invitation` and the server function throws.
+- The partner intake creation path follows the same insert-then-queue pattern.
+- The creation endpoints do not accept a caller idempotency key, and the schema does not enforce uniqueness for an active intake by applicant/creator/partner context.
+
+Impact:
+- The operator can receive a failure response even though an intake record has already been created. Retrying can create a second intake and a second invitation workflow for the same applicant, while the first pending record remains in the register.
+- This can create duplicate customer invitations and confusing parallel application references.
+
+Required correction:
+- Create the intake and its queued notification in one database transaction, with notification delivery handled asynchronously after commit.
+- Add an idempotency key for each create request and a safe duplicate-detection policy that does not expose applicant existence to unauthorised callers.
+- Add failure-injection tests for database/queue errors and retry tests proving a single logical intake and invitation are created.
+
