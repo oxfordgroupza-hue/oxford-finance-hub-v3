@@ -523,3 +523,19 @@ Correction:
 - `src/lib/partner-actions.ts` already has compare-and-swap status updates from F-024, preventing concurrent lifecycle decisions from silently overwriting one another.
 - Add tests for approved, pending, declined, suspended and reinstated partner accounts across the workspace, search, intake and document endpoints. Confirm a declined customer account can submit a fresh registration and an approved partner cannot create a duplicate. Full test execution remains outstanding.
 
+### F-026 — Partner referral attribution is not protected by a database uniqueness constraint
+**Severity:** High (partner attribution and commission integrity)  
+**Status:** Application-level serialization added for office linking; database invariant and duplicate-data preflight remain outstanding
+
+Evidence:
+- `db/schema.ts`, `referrals`, defines ordinary indexes on referral code and partner user but no unique index on non-null `application_id`.
+- Three source paths create referral rows: customer application submission, office-intake claim, and `src/lib/partner-link-actions.ts` for linking an existing application to a merchant partner.
+- `linkMerchantPartnerToApplication` previously checked for an existing referral and then inserted one without locking the parent application row. Concurrent office requests could both observe no referral and assign different partners to the same application.
+- The referral is used for partner reporting and commercial attribution, so duplicate rows can make ownership and downstream commission reconciliation ambiguous.
+
+Correction and required follow-up:
+- `src/lib/partner-link-actions.ts` now locks the target `finance_applications` row with `FOR UPDATE` before checking and inserting the referral. Concurrent office-link requests for the same application are serialised.
+- Add a partial unique index on non-null `referrals.application_id` after checking the existing database for duplicates. The migration must fail safely with a clear diagnostic if duplicate rows exist; do not arbitrarily delete or reassign historical partner attribution.
+- Verify all referral creation paths remain in the same transaction as application creation/claim and that they cannot create a second referral for an existing application.
+- Add concurrency tests for two different partners linking the same application and verify exactly one referral wins. Validate commission/reporting queries against duplicate-free preview data before release.
+
