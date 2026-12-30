@@ -504,3 +504,22 @@ Correction:
 - The user receives a refresh-and-retry message rather than a false success.
 - Add concurrent decision tests covering approve-vs-decline, approve-vs-suspend, duplicate approval and stale status handling. Run against an isolated test database; no production partner records were changed.
 
+### F-025 — Partner suspension was not enforced consistently across authenticated endpoints
+**Severity:** High (partner access-control enforcement)  
+**Status:** Central authorization correction implemented on the isolated feature branch; route and integration tests outstanding
+
+Evidence:
+- `src/lib/partner-actions.ts`, `getPartnerWorkspaceData`, checks that the user is a partner with the referral-view permission, but did not require the latest partner registration to remain Approved before returning the workspace. It hid referral rows for non-Approved registrations but still returned other partner workspace data.
+- `src/lib/directory-actions.ts`, `searchMyRecords`, authorises partner searches by account type and permission and does not independently check the partner registration lifecycle status.
+- `decidePartnerRegistration`, when suspending a partner, changes the registration status but leaves the Oxford user account active. Consequently, endpoint-specific checks were inconsistent: intake creation and partner document upload required an Approved registration, while other authenticated partner endpoints relied only on the active account and role.
+- The source review found no single central partner-registration gate in the authorization snapshot before this correction.
+
+Impact:
+- A suspended partner could retain access to some authenticated partner features and referral-related information even though new intake creation and document uploads were blocked. The effective suspension boundary depended on which endpoint was called.
+
+Correction:
+- `src/lib/auth.ts` now checks the latest partner registration for partner accounts and marks the authorization snapshot blocked unless that registration is Approved. Protected routes and server functions that rely on this authoritative snapshot therefore fail closed consistently.
+- `src/lib/enquiry-actions.ts` now prevents an already registered account from creating another pending/approved/suspended partner registration. A declined registration may be resubmitted, consistent with the existing approval workflow.
+- `src/lib/partner-actions.ts` already has compare-and-swap status updates from F-024, preventing concurrent lifecycle decisions from silently overwriting one another.
+- Add tests for approved, pending, declined, suspended and reinstated partner accounts across the workspace, search, intake and document endpoints. Confirm a declined customer account can submit a fresh registration and an approved partner cannot create a duplicate. Full test execution remains outstanding.
+
