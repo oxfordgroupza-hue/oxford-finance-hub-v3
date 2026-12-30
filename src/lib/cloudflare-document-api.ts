@@ -376,6 +376,7 @@ export async function handleCloudflareOxfordApi(request: Request) {
       if (!bucketVerified) throw new HttpError('The private document bucket could not be verified. Uploads remain disabled.', 503)
       const { bucket } = storageConfig()
       let operationId: string | null = null
+      let operationAttempt: number | null = null
       const [operation] = await db.insert(integrationOperations).values({
         provider: 'supabase-storage',
         operation: 'upload_application_document',
@@ -383,9 +384,10 @@ export async function handleCloudflareOxfordApi(request: Request) {
         status: 'pending',
         attempts: 1,
         requestMetadata: { applicationId: application.id, documentType, sizeBytes: file.size, checksum: hash },
-      }).onConflictDoNothing().returning({ id: integrationOperations.id })
+      }).onConflictDoNothing().returning({ id: integrationOperations.id, attempts: integrationOperations.attempts })
       if (operation) {
         operationId = operation.id
+        operationAttempt = operation.attempts
       } else {
         const [retry] = await db.select({
           id: integrationOperations.id,
@@ -434,18 +436,17 @@ export async function handleCloudflareOxfordApi(request: Request) {
       }
 
       const activeOperationId = operationId
-      if (!activeOperationId) throw new HttpError('This document is already being processed. Please wait before retrying.', 409)
+      const activeAttempt = operationAttempt
+      if (!activeOperationId || activeAttempt === null) throw new HttpError('This document is already being processed. Please wait before retrying.', 409)
 
       const ext = file.type === 'application/pdf' ? 'pdf' : file.type === 'image/jpeg' ? 'jpg' : 'png'
-      const profile = application.profile ?? {}
-      const pii = typeof profile.piiCiphertext === 'string' ? decryptApplicantData(profile.piiCiphertext) : {}
-      const applicantName = [pii.firstName ?? application.firstName, pii.lastName ?? application.lastName].filter(Boolean).join(' ') || String(pii.contactName ?? application.businessName ?? 'Applicant')
+      // Every attempt receives a unique object key. A late worker can never
+      // overwrite or delete the object belonging to a reclaimed attempt.
       const path = applicationDocumentStoragePath({
-        applicantType: application.applicantType,
-        applicantName,
-        applicationReference: application.reference,
+        applicationId: application.id,
+        objectId: crypto.randomUUID(),
         documentType,
-        fileName: `${documentType}-${hash.slice(0, 24)}.${ext}`,
+        extension: ext,
       })
       try {
         await storage(`object/${encodeURIComponent(bucket)}/${storageObjectPath(path)}`, {
@@ -456,6 +457,20 @@ export async function handleCloudflareOxfordApi(request: Request) {
 
         let documentId = ''
         await db.transaction(async (tx) => {
+          // Fence stale workers: only the currently claimed attempt may finalise.
+          // Updating this row first obtains the row lock; a reclaimed attempt
+          // changes attempts, making an older worker's conditional update fail.
+          const [ownedOperation] = await tx.update(integrationOperations).set({
+            status: 'completed',
+            resultMetadata: { storagePath: path },
+            updatedAt: new Date(),
+          }).where(and(
+            eq(integrationOperations.id, activeOperationId),
+            eq(integrationOperations.status, 'pending'),
+            eq(integrationOperations.attempts, activeAttempt),
+          )).returning({ id: integrationOperations.id })
+          if (!ownedOperation) throw new Error('This upload attempt is no longer current. Please retry the document upload.')
+
           const [document] = await tx.insert(applicationDocuments).values({
             applicationId: application.id,
             customerId: application.customerId,
@@ -473,10 +488,13 @@ export async function handleCloudflareOxfordApi(request: Request) {
           if (!document) throw new Error('Document metadata could not be saved.')
           documentId = document.id
           await tx.update(integrationOperations).set({
-            status: 'completed',
             resultMetadata: { documentId: document.id, storagePath: path },
             updatedAt: new Date(),
-          }).where(eq(integrationOperations.id, activeOperationId))
+          }).where(and(
+            eq(integrationOperations.id, activeOperationId),
+            eq(integrationOperations.attempts, activeAttempt),
+            eq(integrationOperations.status, 'completed'),
+          ))
           await tx.insert(auditEvents).values({
             actorUserId: account.account.id,
             event: 'application.document_uploaded',
@@ -492,7 +510,11 @@ export async function handleCloudflareOxfordApi(request: Request) {
           status: 'failed',
           lastError: 'Document upload or metadata persistence failed.',
           updatedAt: new Date(),
-        }).where(eq(integrationOperations.id, activeOperationId)).catch(() => null)
+        }).where(and(
+          eq(integrationOperations.id, activeOperationId),
+          eq(integrationOperations.attempts, activeAttempt),
+          eq(integrationOperations.status, 'pending'),
+        )).catch(() => null)
         throw error
       }
     }
