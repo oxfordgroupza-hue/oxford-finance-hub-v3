@@ -22,6 +22,7 @@ import { evaluateEffectivePermissions } from '../../src/lib/access-control'
 import { isPartnerDocumentTypeAllowed } from '../../src/lib/partner-document-permissions'
 import { requiredDocumentUploadPermission } from '../../src/lib/document-upload-authorization'
 import { applicationDocumentStoragePath } from '../../src/lib/application-document-storage'
+import { resolveTrustedDocumentSignedUrl } from '../../src/lib/signed-document-url'
 import { sanitizeDocumentFilename, validateDocumentFileSize, validateDocumentRequestContentLength, parseBoundedDocumentFormData, validateDocumentUpload } from '../../src/lib/document-validation'
 import { isSameOriginRequest } from '../../src/lib/origin-validation'
 import { isApplicationProcessingEnabled, isApprovedCloudflareRuntimeRequest, isStorageBucketVerified } from '../../src/lib/document-storage-security'
@@ -571,7 +572,13 @@ export async function handleCloudflareOxfordApi(request: Request) {
         resourceId: document.id,
         details: { applicationId: application.id },
       })
-      return json({ url: signedUrl.startsWith('http') ? signedUrl : `${projectUrl}/storage/v1${signedUrl.startsWith('/') ? '' : '/'}${signedUrl}` })
+      let trustedUrl: string
+      try {
+        trustedUrl = resolveTrustedDocumentSignedUrl({ signedUrl, projectUrl, bucket })
+      } catch {
+        throw new HttpError('The document storage service returned an invalid temporary link.', 502)
+      }
+      return json({ url: trustedUrl })
     }
 
     if (request.method === 'GET' && action === 'my-applications') {
