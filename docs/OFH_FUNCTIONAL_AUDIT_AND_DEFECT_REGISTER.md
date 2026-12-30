@@ -203,3 +203,75 @@ The following is the required audit coverage. Items not explicitly confirmed abo
 - No automatic finance approval/decline, automated payouts or AI permission grants.
 - No assumption that a passing build proves workflow acceptance.
 - No claim of legal/regulatory compliance without qualified review.
+
+
+## 7. Additional source-audit findings — 30 December 2026
+
+These findings were identified by inspecting the office application actions, office workspace, authentication snapshot, notification worker and database constraints on this feature branch. They are source-level findings; runtime reproduction and end-to-end acceptance are still outstanding.
+
+### F-009 — Closing an application erases its current provider decision
+**Severity:** High  
+**Status:** Confirmed in source
+
+Evidence:
+- `src/lib/office-actions.ts`, `updateApplicationStatus`, updates `financeApplications.providerDecision` to the supplied value only when the new status is `Provider decision received`; for every other target status it writes `null`.
+- `src/lib/domain.ts` explicitly permits `Provider decision received → Closed`.
+- Therefore, closing an application after recording an approved, declined or withdrawn funder outcome clears the decision from the current application record. The audit event captures the decision at the time of the transition, but downstream application and reporting queries that rely on the current column can no longer read it.
+
+Required correction:
+- Preserve the provider decision when closing an application.
+- Make changing/correcting a recorded provider outcome a separate, explicitly authorised and audited operation.
+- Add tests for all three provider outcomes followed by closure, ensuring the decision remains queryable and settlement eligibility remains correct.
+
+### F-010 — Application assignment can target an actively suspended staff account
+**Severity:** High  
+**Status:** Confirmed from the candidate-selection and authorisation paths
+
+Evidence:
+- `src/lib/office-actions.ts`, `getAssignableStaff`, filters candidate users by `accountType = office` and `users.status = active`, and checks role permissions/denies.
+- It does not load or exclude active rows in `user_suspensions`.
+- `src/lib/auth.ts` includes active suspension in the authenticated user's `blocked` state, so a user can remain `users.status = active` while being blocked from using the application.
+- `assignApplication` validates its target against `getAssignableStaff`, not the target's full effective authorisation snapshot.
+
+Impact:
+- Office staff can assign an application to a staff member who is suspended and cannot access the workspace. The work can then appear assigned but remain unprocessable until reassigned.
+
+Required correction:
+- Exclude currently suspended users using the same suspension predicate and clock semantics as authentication.
+- Revalidate target eligibility inside the assignment transaction.
+- Test active, expired, lifted and indefinite suspensions, plus revoked roles and explicit permission overrides.
+
+### F-011 — Notification retry is at-least-once and can send duplicate emails after an ambiguous provider response
+**Severity:** Medium / operational  
+**Status:** Confirmed retry-window risk; runtime reproduction outstanding
+
+Evidence:
+- `src/lib/notification-actions.ts` sends the Brevo request first and only afterwards changes the notification row to `sent`.
+- If Brevo accepts the message but the request times out, the function crashes, or the database update fails, the row can remain `processing`.
+- After 15 minutes, the worker changes stale `processing` rows to `failed`; eligible failed rows can then be sent again.
+- The database schema has no provider message ID or delivery reconciliation field on `notifications`, and the send operation does not use a persisted provider idempotency key.
+
+Impact:
+- Customers or partners may receive duplicate application, status or invitation emails in ambiguous failure cases. Repeated invitation messages are particularly confusing, even if the underlying token is single-use.
+
+Required correction:
+- Persist a stable outbound operation/idempotency key and provider message identifier where supported.
+- Reconcile ambiguous sends with provider delivery events/status before retrying; otherwise explicitly document and test the at-least-once delivery guarantee.
+- Add failure-injection tests for provider acceptance followed by network timeout, process interruption and database-write failure.
+
+### F-012 — Office notification screen still directs operators to Netlify
+**Severity:** Medium (operational/configuration confusion)  
+**Status:** Confirmed in source
+
+Evidence:
+- `src/components/office/OfficeWorkspaceLive.tsx`, Notifications view, tells operators to add Brevo credentials and the office notification address “in Netlify”.
+- OFH's required hosting standard is Cloudflare-first and Netlify must not be used.
+
+Impact:
+- The interface gives operators an incorrect deployment/configuration instruction and can cause credentials to be configured in the wrong platform, leaving email delivery unavailable or misconfigured.
+
+Required correction:
+- Replace the stale instruction with the approved Cloudflare environment/secret configuration guidance.
+- Search all user-facing UI, runbooks and scripts for remaining Netlify setup instructions; retain only clearly labelled historical migration evidence where necessary.
+- Add a repository check preventing new Netlify deployment/configuration instructions.
+
