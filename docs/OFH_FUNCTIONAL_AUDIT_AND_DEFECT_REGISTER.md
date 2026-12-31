@@ -342,12 +342,13 @@ Evidence:
 - Root `vite.config.ts` now re-exports the Cloudflare configuration, so ordinary Vite commands no longer select the Netlify Vite plugin.
 - `vite.cloudflare.config.ts` registers `@cloudflare/vite-plugin` and the database resolution boundary.
 - `drizzle.config.ts` now writes newly generated migrations to `./db/migrations`; historical M2–M27 files remain under `netlify/database/migrations` and have not been moved.
-- `db/index.ts` still imports `drizzle-orm/netlify-db`; Cloudflare server imports are intended to be redirected to `db/cloudflare.ts` by the Vite boundary.
-- Deleted `netlify.toml`, `netlify/functions/identity.mts`, `netlify/functions/oxford-api.ts`, `src/lib/netlify-preview.ts` and its test. `package.json` and `pnpm-lock.yaml` still contain legacy Netlify Database, Identity and Vite-plugin dependencies; dependency/import inventory and safe removal remain outstanding.
+- `db/index.ts` still imports `drizzle-orm/netlify-db`; Cloudflare server imports are intended to be redirected to `db/cloudflare.ts` by the Vite boundary. The inspected `src/lib/auth.ts` imports `../../db/index` dynamically, so the redirect is part of the authentication runtime path and must be proven in the generated Worker bundle.
+- The current `package.json` still declares `@netlify/database` and `@netlify/identity` as runtime dependencies and `@netlify/vite-plugin-tanstack-start` as a development dependency; `pnpm-lock.yaml` contains matching importer entries. These packages are not evidence that the Cloudflare runtime uses them, but they are unnecessary platform coupling until a caller is identified.
+- Deleted `netlify.toml`, `netlify/functions/identity.mts`, `netlify/functions/oxford-api.ts`, `src/lib/netlify-preview.ts` and its test. Safe package removal still requires a complete import inventory and lockfile regeneration with the pinned pnpm toolchain.
 
 Impact:
-- Default development/build/preview commands now select Cloudflare, but the legacy adapter remains in source and dependency metadata, and migration generation still targets a legacy-named directory.
-- Migration files currently stored under the legacy-named directory may be historical source-of-truth artefacts. Moving or regenerating them without checking applied migration history could break database lineage.
+- Default development/build/preview commands now select Cloudflare, but the legacy adapter remains in source and dependency metadata. The Vite resolution boundary is a critical build-time dependency and has not been validated by a successful Worker build.
+- New Drizzle generation now targets `./db/migrations`. The historical SQL archive remains under `netlify/database/migrations`; its directory name is historical evidence, not an active Netlify deployment configuration. Moving or rewriting those files without reconciling applied migration history could break database lineage.
 
 Required correction:
 - Complete a repository-wide import/runtime inventory, remove all active Netlify adapter references and dead packages, and regenerate the lockfile using the project's pinned pnpm version.
