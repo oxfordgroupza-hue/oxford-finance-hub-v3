@@ -104,3 +104,19 @@ Only after those checks may a one-time baseline attestation be written. It must 
 The migration runner and all new schema migrations must pass automated tests and a successful Cloudflare build before any Preview schema change. The current GitHub Actions runner has failed before starting a job, so there is no current automated validation evidence.
 
 Production schema changes, production deployment, DNS changes, secrets changes and live customer data migration remain separate actions requiring explicit approval after Preview acceptance. This document authorises none of them.
+
+## 7. Source inventory and transaction semantics update
+
+The exact 28-file inventory and Git blob object IDs are recorded in [LEGACY_SQL_MIGRATION_INVENTORY.md](LEGACY_SQL_MIGRATION_INVENTORY.md). These Git blob IDs are SHA-1 object identifiers, **not** the required SHA-256 manifest and not proof of database application.
+
+Source inspection has confirmed materially different transaction structures:
+- the first M2 core file has no explicit top-level transaction wrapper;
+- M27 contains its own `BEGIN` and `COMMIT`;
+- M16 contains a dollar-quoted PL/pgSQL function body with internal semicolons.
+
+Consequently, a regex-based semicolon splitter is invalid, and blindly wrapping every historical file in a transaction is unsafe. The migration-runner design must use a PostgreSQL-aware execution strategy and explicitly account for embedded transaction control. No runner has been implemented and no historical SQL has been replayed.
+
+## 8. CI runner allocation evidence
+
+The push validation for source commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255` completed with failure. GitHub created one job, but the job reported `runner_id: 0`, an empty runner name, zero execution steps and a 17-second lifetime. This is an infrastructure/runner allocation failure before dependency installation or application validation; it is not a failing test result. The branch therefore still has no successful Cloudflare build, typecheck, test or lint evidence.
+
