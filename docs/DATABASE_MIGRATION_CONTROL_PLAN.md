@@ -120,3 +120,21 @@ Consequently, a regex-based semicolon splitter is invalid, and blindly wrapping 
 
 The push validation for source commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255` completed with failure. GitHub created one job, but the job reported `runner_id: 0`, an empty runner name, zero execution steps and a 17-second lifetime. This is an infrastructure/runner allocation failure before dependency installation or application validation; it is not a failing test result. The branch therefore still has no successful Cloudflare build, typecheck, test or lint evidence.
 
+
+
+## 9. Read-only Preview catalogue verification — 2026-12-31
+
+Target: Neon project `odd-field-47093538`, isolated branch `cloudflare-preview` (`br-autumn-rain-bgtzmfh8`), database `oxford_finance_hub`.
+
+- [VERIFIED] PostgreSQL 17 Preview branch is ready and is not the default branch.
+- [VERIFIED] The public schema contains 43 distinct application tables. The 43 table names declared by `db/schema.ts` match the 43 Preview table names exactly; no table-name-only differences were found.
+- [VERIFIED] The Preview catalogue reports 180 constraints, 127 indexes, 20 triggers, 8 public functions and 11 public enum types. These are inventory counts, not proof that every column, index predicate, constraint expression, function and default matches the source declarations.
+- [VERIFIED] Key security/application tables were inspected read-only. `application_intakes` has 26 columns including the applicant email fingerprint and encrypted PII envelope; `finance_applications` has 21 columns; `auth_sessions` has 7 columns including `last_seen_at`.
+- [VERIFIED] The M16 application-document cap trigger and function are present in Preview. The function locks the parent application row with `FOR UPDATE`, then counts existing documents and rejects inserts at 20.
+- [NOT VERIFIED] The Preview branch has no migration ledger table. The presence of M16's trigger does not prove a migration ledger records it or establish Production parity.
+- [NOT VERIFIED] A complete column/type/default/constraint/index/function/trigger comparison between all 43 Preview tables and Drizzle source has not yet been completed.
+- [NO CHANGE] All queries in this verification were read-only. No migration, DDL, row mutation or Production inspection was performed.
+
+### Migration tooling constraint discovered
+
+The available Neon `prepare_database_migration` helper explicitly splits migration SQL at every semicolon, including semicolons inside strings and function bodies. It is therefore unsafe for the legacy M2–M27 SQL archive, which includes PL/pgSQL bodies and files with their own transaction boundaries. Do not use that helper to apply the legacy migration archive. Use a disposable branch plus a migration executor that preserves SQL file boundaries and understands PostgreSQL transaction semantics, or execute each vetted file as a complete script through a verified PostgreSQL client.
