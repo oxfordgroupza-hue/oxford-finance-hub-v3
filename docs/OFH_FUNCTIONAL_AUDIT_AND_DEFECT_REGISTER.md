@@ -575,6 +575,8 @@ Release gate:
 - Do not treat an office-created pending organisation as an approved partner or permit referral, customer-data or document access until the applicable checks and approvals are complete.
 
 
+
+The relational design and safe legacy-attribution policy are specified in [`docs/PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md`](PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md).
 ### F-028 — Partner-assisted intake cannot complete a customer application onsite
 **Severity:** Critical (core partner sales workflow / application origination)  
 **Status:** Confirmed source gap; implementation not started
@@ -607,6 +609,8 @@ Release gate:
 - No live customer PII collection or production submission should be enabled until the workflow, security model, consent wording and South African compliance requirements have been reviewed and tested.
 
 
+
+The relational design and safe legacy-attribution policy are specified in [`docs/PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md`](PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md).
 ### F-029 — Partner attribution and commercial records are anchored to individual users or registrations, not a durable partner organisation
 **Severity:** High (partner scale, attribution integrity, finance and commission administration)  
 **Status:** Confirmed by schema inspection; migration design required
@@ -638,6 +642,8 @@ Release gate:
 - No new organisation-level payout or commercial-terms processing until the payee model, permissions, reconciliation and audit trail have been tested against isolated representative data.
 
 
+
+The relational design and safe legacy-attribution policy are specified in [`docs/PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md`](PARTNER_ORGANISATION_AND_ASSISTED_ORIGINATION_DATA_MODEL.md).
 ### F-030 — Legacy database entry point remains adapter-bound; Cloudflare runtime relies on a Vite resolution boundary
 **Severity:** High (build reproducibility and database-adapter isolation)  
 **Status:** Default build selection corrected; Cloudflare database bundle still requires build-artifact verification
