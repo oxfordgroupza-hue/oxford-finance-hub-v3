@@ -231,7 +231,16 @@ export const financeApplications = pgTable('finance_applications', {
   idNumberFingerprint: text('id_number_fingerprint'),
   applicationData: jsonb('application_data').$type<Record<string, unknown>>().notNull().default({}),
   ...timestamps(),
-}, (t) => [uniqueIndex('finance_applications_reference_uq').on(t.reference), check('finance_applications_provider_decision_check', sql`${t.providerDecision} is null or ${t.providerDecision} in ('approved', 'declined', 'withdrawn')`), index('finance_applications_customer_idx').on(t.customerId), index('finance_applications_status_idx').on(t.status), index('finance_applications_referral_idx').on(t.referralCode), index('finance_applications_identity_fingerprint_idx').on(t.idNumberFingerprint).where(sql`${t.idNumberFingerprint} is not null`)])
+}, (t) => [
+  uniqueIndex('finance_applications_reference_uq').on(t.reference),
+  check('finance_applications_provider_decision_check', sql`${t.providerDecision} is null or ${t.providerDecision} in ('approved', 'declined', 'withdrawn')`),
+  index('finance_applications_customer_idx').on(t.customerId),
+  index('finance_applications_status_idx').on(t.status),
+  index('finance_applications_referral_idx').on(t.referralCode),
+  index('finance_applications_asset_type_idx').on(t.assetTypeId),
+  index('finance_applications_creator_idx').on(t.creatorUserId),
+  index('finance_applications_identity_fingerprint_idx').on(t.idNumberFingerprint).where(sql`${t.idNumberFingerprint} is not null`),
+])
 
 export const financeDrafts = pgTable('finance_drafts', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -342,6 +351,8 @@ export const creditAssessmentReports = pgTable('credit_assessment_reports', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
+  check('credit_assessment_reports_latest_version_check', sql`${t.latestVersion} > 0`),
+  check('credit_assessment_reports_status_check', sql`${t.status} in ('not_started', 'in_progress', 'ready_for_human_decision')`),
   uniqueIndex('credit_assessment_reports_application_uq').on(t.applicationId),
   index('credit_assessment_reports_status_idx').on(t.status, t.updatedAt),
 ])
@@ -357,6 +368,8 @@ export const creditAssessmentReportVersions = pgTable('credit_assessment_report_
   savedBy: uuid('saved_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
+  check('credit_assessment_report_versions_version_check', sql`${t.version} > 0`),
+  check('credit_assessment_report_versions_status_check', sql`${t.status} in ('not_started', 'in_progress', 'ready_for_human_decision')`),
   uniqueIndex('credit_assessment_report_versions_version_uq').on(t.reportId, t.version),
   index('credit_assessment_report_versions_application_idx').on(t.applicationId, t.createdAt),
 ])
@@ -565,7 +578,9 @@ export const settlementAdjustments = pgTable('settlement_adjustments', {
   uniqueIndex('settlement_adjustments_one_reversal_uq').on(t.settlementId).where(sql`${t.adjustmentType} = 'reversal'`),
   uniqueIndex('settlement_adjustments_one_correction_uq').on(t.settlementId).where(sql`${t.adjustmentType} = 'correction'`),
   index('settlement_adjustments_partner_idx').on(t.partnerUserId, t.createdAt),
+  index('settlement_adjustments_settlement_idx').on(t.settlementId, t.createdAt),
   check('settlement_adjustments_type_check', sql`${t.adjustmentType} in ('reversal', 'correction')`),
+  check('settlement_adjustments_reason_check', sql`length(trim(${t.reason})) >= 10`),
   check('settlement_adjustments_reconciliation_check', sql`${t.partnerGrossDeltaCents} = ${t.actualFunderSettlementDeltaCents} - ${t.documentationFeeDeltaCents} and ${t.partnerNetDeltaCents} = ${t.partnerGrossDeltaCents} - ${t.facilitationFeeDeltaCents} - ${t.adminFeeDeltaCents} and ${t.oxfordTotalFeesDeltaCents} = ${t.facilitationFeeDeltaCents} + ${t.adminFeeDeltaCents}`),
 ])
 
@@ -649,7 +664,15 @@ export const settlementRecords = pgTable('settlement_records', {
       or (${t.adminFeeMode} = 'fixed' and ${t.adminRateBps} = 0 and ${t.adminFixedAmountCents} is not null and ${t.adminFixedAmountCents} >= 0)
     ))
   `),
-  check('settlement_records_amounts_nonnegative_check', sql`${t.approvedFinanceAmountCents} > 0 and ${t.actualFunderSettlementAmountCents} > 0 and ${t.documentationFeeCents} >= 0 and ${t.partnerGrossPayableCents} >= 0 and ${t.facilitationFeeCents} >= 0 and ${t.adminFeeCents} >= 0 and ${t.partnerNetPayableCents} >= 0 and ${t.oxfordTotalFeesCents} >= 0`),
+  check('settlement_records_actual_funder_settlement_amount_cents_check', sql`${t.actualFunderSettlementAmountCents} > 0`),
+  check('settlement_records_admin_fee_cents_check', sql`${t.adminFeeCents} >= 0`),
+  check('settlement_records_admin_rate_bps_check', sql`${t.adminRateBps} >= 0`),
+  check('settlement_records_approved_finance_amount_cents_check', sql`${t.approvedFinanceAmountCents} > 0`),
+  check('settlement_records_documentation_fee_cents_check', sql`${t.documentationFeeCents} >= 0`),
+  check('settlement_records_facilitation_fee_cents_check', sql`${t.facilitationFeeCents} >= 0`),
+  check('settlement_records_oxford_total_fees_cents_check', sql`${t.oxfordTotalFeesCents} >= 0`),
+  check('settlement_records_partner_gross_payable_cents_check', sql`${t.partnerGrossPayableCents} >= 0`),
+  check('settlement_records_partner_net_payable_cents_check', sql`${t.partnerNetPayableCents} >= 0`),
   check('settlement_records_reconciliation_check', sql`${t.partnerGrossPayableCents} = ${t.actualFunderSettlementAmountCents} - ${t.documentationFeeCents} and ${t.partnerNetPayableCents} = ${t.partnerGrossPayableCents} - ${t.facilitationFeeCents} - ${t.adminFeeCents} and ${t.oxfordTotalFeesCents} = ${t.facilitationFeeCents} + ${t.adminFeeCents}`),
   check('settlement_records_currency_check', sql`${t.currency} = 'ZAR'`),
 ])

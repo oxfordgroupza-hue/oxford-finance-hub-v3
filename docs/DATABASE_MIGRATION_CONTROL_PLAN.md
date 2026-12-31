@@ -164,3 +164,35 @@ A further read-only comparison of the Preview PostgreSQL catalogue with named de
 2. Compare check expressions semantically and include foreign-key actions, defaults, nullability, enum labels and function/trigger bodies.
 3. Preserve useful Preview-only indexes and stricter constraints unless an explicit, reviewed decision says otherwise.
 4. Run Drizzle generation only in a disposable local/Preview worktree and inspect the generated SQL for destructive or redundant index/constraint operations. Do not apply it to the shared Preview branch or Production.
+
+## 11. Complete read-only Drizzle/Preview structural comparison — 2026-12-31
+
+Target: Neon project `odd-field-47093538`, isolated branch `br-autumn-rain-bgtzmfh8`, database `oxford_finance_hub`. The comparison used read-only catalogue queries and a temporary local Vitest exporter for the current `db/schema.ts` metadata.
+
+### Verified source/Preview parity
+
+- [VERIFIED] **Tables and columns:** 43 unique Drizzle tables match the 43 Preview application tables. All 432 columns match by name, SQL type, nullability, default-presence and primary-key membership. The compatibility export alias `financeApplication` is the reason the Drizzle module exposes 44 table-like exports for 43 unique tables.
+- [VERIFIED] **Default values:** all 162 defaulted columns in source correspond to 162 Preview defaults. All 162 literal, JSON and SQL-expression defaults were compared; zero mismatches were found.
+- [VERIFIED] **Enums:** all 11 Preview enum types and their 43 ordered labels match the domain value lists in `src/lib/domain.ts`.
+- [VERIFIED] **Foreign keys:** all 78 source foreign keys match Preview by table, local columns, referenced table/columns, and `ON DELETE` / `ON UPDATE` action. No missing or extra relationships were found.
+- [VERIFIED] **Indexes:** the source declares 85 non-primary indexes and Preview has 85 non-primary indexes. All 85 match by table, access method, uniqueness, key columns and partial-index predicate. Four index names differ, but their definitions are equivalent: `settlement_adjustments_reference_uq` / `settlement_adjustments_adjustment_reference_key`; `settlement_records_reference_uq` / `settlement_records_settlement_reference_key`; `auth_sessions_token_hash_uq` / `auth_sessions_token_hash_key`; and `auth_challenges_token_hash_uq` / `auth_challenges_token_hash_key`. Preview has 42 primary-key indexes, giving 127 indexes in total.
+- [VERIFIED] **Check constraints:** the source and Preview each now contain 49 checks. A semantic comparison found no missing, extra or different check expressions. Five names differ because the original PostgreSQL names were shortened or renamed; their expressions match. The Drizzle source declarations have been updated to represent the existing Preview checks, including credit-assessment report status/version guards, settlement-adjustment reason length, and the settlement admin-rate non-negative guard. The grouped settlement amount check was modelled as the same individual per-column checks used by Preview.
+- [VERIFIED] **Triggers and functions:** Preview has 19 non-internal triggers and 8 public trigger functions. The exact trigger and function name sets are present in the tracked M2–M18 historical SQL archive: no missing or extra names were found. This is name/existence parity; a byte-for-byte function-body checksum comparison has not been completed.
+
+### Source reconciliation applied locally
+
+The following changes were made to `db/schema.ts` so future schema generation does not omit existing Preview protections or indexes:
+
+- Added the three existing Preview indexes on finance application asset type, finance application creator, and settlement-adjustment chronology.
+- Added the existing report/report-version status and positive-version checks.
+- Added the existing settlement-adjustment reason-length and settlement admin-rate non-negative checks.
+- Aligned the settlement amount checks with Preview's individual constraints.
+
+These are **source-model corrections only**. No SQL was executed, no database schema or rows were changed, and no M28 migration was generated or applied.
+
+### Remaining migration controls
+
+1. The database still has no Oxford-owned migration ledger. Do not invent M2–M27 applied timestamps or create a verified legacy baseline record until the historical SQL SHA-256 manifest and a reviewed baseline-attestation procedure are ready.
+2. Function-body comparison, complete constraint/index semantics outside the compared declarations, permissions/grants/RLS inventory and historical migration checksums remain separate evidence tasks.
+3. The legacy archive still has PostgreSQL function bodies and embedded transaction-control statements. Never feed those files to a semicolon-splitting migration helper.
+4. New partner organisation/branch tables remain uncreated in Preview. Their additive schema and M28 migration must be reviewed separately; no migration is authorised by this read-only comparison.
