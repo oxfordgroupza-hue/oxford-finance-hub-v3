@@ -1,6 +1,6 @@
 # OFH V3 partner organisation and assisted-origination data model
 
-**Status:** Implementation blueprint. No schema migration or data backfill has been created or applied.
+**Status:** Additive Drizzle source model and pure access-policy prototype drafted. No SQL migration or data backfill has been created or applied.
 
 ## 1. Design constraints
 
@@ -78,15 +78,48 @@ The existing generic `auth_challenges` table may be used for the one-time accoun
 
 Record onboarding evidence, due-diligence checks, approved partner terms, status transitions, suspension reasons, reinstatement, branch changes, invitations and membership changes. Keep immutable audit events for privileged transitions. Do not place applicant/customer PII or invitation tokens in audit JSON.
 
+### 2.7 Source implementation status — 31 December 2026
+
+The following additive Drizzle definitions now exist in `db/schema.ts`:
+
+- `partner_organisations`, `partner_branches`, `partner_memberships`;
+- `partner_membership_branches`, `partner_invitations`, `partner_invitation_branches`.
+
+Nullable attribution columns have also been added to the source model for `partner_registrations`, `referrals`, `application_intakes` and `settlement_records`. The settlement record stores organisation/branch/agent identity snapshots in addition to nullable relational IDs. Existing partner user, registration, referral and settlement ownership fields remain intact.
+
+The pure policy module `src/lib/partner-organisation-access.ts` implements two tested boundaries:
+
+- `resolvePartnerAccess` requires an active account, approved organisation, active membership and current branch grants. Organisation administrators have organisation scope; all other roles require active assigned branches. Suspended/closed branches and organisations block access.
+- `canPartnerInviteMember` prevents cross-organisation invitations, self-invitations, partner-appointed organisation administrators, invitations to branches outside the organisation, and branch-manager elevation beyond assigned branches.
+
+A customer's primary account type is not rewritten when they receive a separate partner membership. This permits a person to use customer self-service and an explicitly granted organisation role without granting the customer global partner or office permissions. New organisation-scoped server actions must use the membership policy on every request; they must not treat UI state or client-supplied IDs as authorisation.
+
+Invitation records reference the existing one-time `auth_challenges` table by a composite user/challenge key; the challenge itself stores only a token hash. Acceptance code verifies the challenge user, invitation membership user, organisation, role, branch grants, purpose and expiry, and only activates branch scope after the invited user accepts. Bearer tokens are never copied into invitation or audit records.
+
+The following source-level service and routes are now drafted:
+
+- `src/lib/partner-organisation-actions.ts`: Office organisation directory/create/branch/lifecycle/first-admin invitation actions; partner member invitations; invitation preview/acceptance; and membership-scoped workspace data. Mutations use permission checks, same-origin checks, version checks/row locks where appropriate, and central audit events.
+- `src/lib/partner-organisation-member-actions.ts`: suspend, reinstate, revoke and branch-scope reassignment for subordinate members. Operations lock and re-read the actor, target, organisation and current branch grants; they preserve branch-grant history, invalidate outstanding invitation challenges on revocation and audit the change. Branch managers receive a distinct `members.manage_branch` capability, limited to sales agents/read-only members inside their assigned branches.
+- `src/routes/office.partner-organisations.tsx`: separate Office screen for organisation creation/review, branch creation, first/additional organisation-admin invitations, and current member/branch overview. The existing legacy Partner Registrations screen remains separate.
+- `src/routes/partner-organisation.tsx`: membership-scoped partner workspace showing only permitted branches; role-limited team roster and subordinate invitation UI.
+- `src/routes/partner-invitation.tsx`: one-time invitation preview/acceptance for a new customer-base Oxford account or a person signing into their existing Oxford account.
+- `src/lib/cloudflare-auth-email.ts`: partner invitation email purpose/template, with Preview recipient and same-host link controls.
+
+Partner member invitations re-resolve the inviter's current organisation, membership, account and branch permissions inside the database transaction. Organisation administrators can invite subordinate roles; branch managers can invite only sales agents/read-only users within their current branch scope. Member invitation branch scope is held separately from active membership scope and is copied to the membership only after the invitee accepts. A customer account is not globally promoted to the legacy partner account type.
+
+**Release gate:** every new organisation server function checks `OXFORD_PARTNER_ORGANISATIONS_ENABLED === 'true'` before querying any of the six tables. The variable is not set in Preview or Production. The six tables and attribution columns therefore remain source-only; all new organisation screens/actions are non-operational until the additive M28 schema has been reviewed and applied to the isolated Preview database and acceptance has passed. No M28 SQL file, SQL execution, schema migration or data backfill has been created or applied. The 43-table Preview baseline was measured before these six new source definitions were introduced.
+
+**Not yet implemented:** branch suspension/closure and branch reactivation UI/actions; the assisted-application session/event tables and customer confirmation flow; organisation-level commercial terms; legacy registration backfill/reconciliation; Office-side member lifecycle override controls; desktop/mobile parity acceptance. These remain explicit follow-on work, not completed capabilities.
+
 ## 3. Existing-record compatibility and attribution
 
 Add nullable organisation/branch/agent references to new business records while retaining existing identifiers:
 
-- `partner_registrations`: nullable `organisation_id`; the registration remains the onboarding/application record.
-- `referrals`: nullable `organisation_id`, `branch_id` and `agent_user_id`; retain `partner_user_id` for historical attribution and compatibility.
-- `application_intakes`: retain `partner_registration_id`; add organisation/branch/agent references only for new assisted-origin records.
-- `partner_commercial_terms`: retain its registration reference and immutable versions; introduce organisation-level terms for new agreements without rewriting old terms.
-- `settlement_records` and `settlement_adjustments`: retain all existing user, registration and financial snapshots. New organisation/branch/agent attribution must be snapshotted at settlement time. Never recalculate historical settlements from current partner data.
+- `partner_registrations`: nullable `organisation_id` is present in the source model; the registration remains the onboarding/application record.
+- `referrals`: nullable `organisation_id`, `branch_id` and `agent_user_id` are present in the source model; retain `partner_user_id` for historical attribution and compatibility.
+- `application_intakes`: retain `partner_registration_id`; nullable organisation/branch/agent references are present for new assisted-origin records.
+- `partner_commercial_terms`: retain its registration reference and immutable versions; organisation-level terms for new agreements remain a separate future table and must not rewrite old terms.
+- `settlement_records`: retain all existing user, registration and financial snapshots; nullable organisation/branch/agent identifiers and organisation/branch/agent name snapshots are present in the source model. Settlement adjustments remain tied to their immutable settlement record, so they inherit that settlement's origin snapshot. Never recalculate historical settlements from current partner data.
 
 ### Legacy backfill policy
 
@@ -143,13 +176,13 @@ A partner agent must never set a customer password, create a customer session, a
 
 ## 6. Implementation order
 
-1. Complete migration-control and schema-baseline acceptance for the isolated Preview database.
-2. Add the organisation, branch, membership, branch-scope and invitation schema in an additive migration.
+1. Complete the remaining migration-control evidence for isolated Preview: historical SQL checksums, full trigger/function-body review, database roles/grants/RLS inventory and reviewed baseline attestation. The read-only 43-table source/Preview comparison itself is complete.
+2. Review the six-table additive Drizzle source model and nullable attribution columns. Draft M28 SQL separately only after the remaining baseline controls have been accepted; do not apply it without explicit approval.
 3. Add an idempotent, reviewable legacy registration-to-organisation backfill, with ambiguity reporting and no automatic merges.
-4. Implement office-created organisation onboarding and first-administrator invitation.
-5. Implement partner staff/branch management and server-side scope enforcement.
+4. Implement office-created organisation onboarding and first-administrator invitation, including exact user/challenge/membership binding.
+5. Implement partner staff/branch management and server-side scope enforcement for every request.
 6. Migrate referral, terms and settlement write paths to include organisation/branch/agent attribution while retaining historical snapshots.
 7. Implement assisted capture, customer confirmation and immutable event evidence.
 8. Add browser/desktop parity tests and end-to-end acceptance before any production rollout.
 
-No M28 SQL, schema change, data backfill or production change has been created or applied by this blueprint.
+The six new tables and attribution columns currently exist only in the local Drizzle source model. No M28 SQL migration, database DDL, data backfill, Preview schema change or Production change has been created or applied.

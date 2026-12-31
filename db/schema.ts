@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
-  bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
+  bigint, boolean, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core'
 import {
   accountStatuses, accountTypes, applicationStatuses, applicantTypeIds, consentTypes,
@@ -170,6 +170,205 @@ export const assetTypes = pgTable('asset_types', {
   index('asset_types_category_idx').on(t.categoryId),
 ])
 
+/**
+ * Durable partner hierarchy. Legacy partner registrations remain independent
+ * onboarding records; organisation links are nullable until a reviewed backfill.
+ */
+export const partnerOrganisations = pgTable('partner_organisations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  legalName: text('legal_name').notNull(),
+  tradingName: text('trading_name'),
+  organisationType: text('organisation_type').notNull(),
+  registrationNumber: text('registration_number'),
+  status: text('status').notNull().default('draft'),
+  relationshipManagerUserId: uuid('relationship_manager_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  approvedBy: uuid('approved_by').references(() => users.id, { onDelete: 'set null' }),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by').references(() => users.id, { onDelete: 'set null' }),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspensionReason: text('suspension_reason'),
+  declinedBy: uuid('declined_by').references(() => users.id, { onDelete: 'set null' }),
+  declinedAt: timestamp('declined_at', { withTimezone: true }),
+  declineReason: text('decline_reason'),
+  closedBy: uuid('closed_by').references(() => users.id, { onDelete: 'set null' }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  closureReason: text('closure_reason'),
+  version: integer('version').default(1).notNull(),
+  ...timestamps(),
+}, (t) => [
+  check('partner_organisations_type_check', sql`${t.organisationType} in ('company', 'sole_proprietor', 'partnership', 'trust', 'non_profit', 'other')`),
+  check('partner_organisations_status_check', sql`${t.status} in ('draft', 'pending_review', 'approved', 'suspended', 'declined', 'closed')`),
+  check('partner_organisations_version_check', sql`${t.version} > 0`),
+  check('partner_organisations_legal_name_check', sql`length(btrim(${t.legalName})) >= 2`),
+  check('partner_organisations_approved_state_check', sql`${t.status} <> 'approved' or (${t.approvedBy} is not null and ${t.approvedAt} is not null)`),
+  check('partner_organisations_suspended_state_check', sql`${t.status} <> 'suspended' or (${t.suspendedBy} is not null and ${t.suspendedAt} is not null and length(btrim(coalesce(${t.suspensionReason}, ''))) >= 10)`),
+  check('partner_organisations_declined_state_check', sql`${t.status} <> 'declined' or (${t.declinedBy} is not null and ${t.declinedAt} is not null and length(btrim(coalesce(${t.declineReason}, ''))) >= 10)`),
+  check('partner_organisations_closed_state_check', sql`${t.status} <> 'closed' or (${t.closedBy} is not null and ${t.closedAt} is not null and length(btrim(coalesce(${t.closureReason}, ''))) >= 10)`),
+  uniqueIndex('partner_organisations_registration_number_ci_uq').on(sql`lower(btrim(${t.registrationNumber}))`).where(sql`${t.registrationNumber} is not null`),
+  index('partner_organisations_status_idx').on(t.status, t.createdAt),
+  index('partner_organisations_manager_idx').on(t.relationshipManagerUserId, t.status),
+])
+
+export const partnerBranches = pgTable('partner_branches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull().references(() => partnerOrganisations.id, { onDelete: 'restrict' }),
+  branchCode: text('branch_code').notNull(),
+  displayName: text('display_name').notNull(),
+  contactName: text('contact_name'),
+  contactEmail: text('contact_email'),
+  contactPhone: text('contact_phone'),
+  addressLine1: text('address_line_1'),
+  addressLine2: text('address_line_2'),
+  suburb: text('suburb'),
+  city: text('city'),
+  province: text('province'),
+  postalCode: text('postal_code'),
+  country: text('country').notNull().default('South Africa'),
+  status: text('status').notNull().default('active'),
+  suspendedBy: uuid('suspended_by').references(() => users.id, { onDelete: 'set null' }),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspensionReason: text('suspension_reason'),
+  closedBy: uuid('closed_by').references(() => users.id, { onDelete: 'set null' }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  closureReason: text('closure_reason'),
+  version: integer('version').default(1).notNull(),
+  ...timestamps(),
+}, (t) => [
+  check('partner_branches_status_check', sql`${t.status} in ('active', 'suspended', 'closed')`),
+  check('partner_branches_version_check', sql`${t.version} > 0`),
+  check('partner_branches_suspension_state_check', sql`${t.status} <> 'suspended' or (${t.suspendedBy} is not null and ${t.suspendedAt} is not null and length(btrim(coalesce(${t.suspensionReason}, ''))) >= 10)`),
+  check('partner_branches_closed_state_check', sql`${t.status} <> 'closed' or (${t.closedBy} is not null and ${t.closedAt} is not null and length(btrim(coalesce(${t.closureReason}, ''))) >= 10)`),
+  check('partner_branches_code_check', sql`length(btrim(${t.branchCode})) between 1 and 40`),
+  check('partner_branches_name_check', sql`length(btrim(${t.displayName})) >= 2`),
+  uniqueIndex('partner_branches_organisation_code_ci_uq').on(t.organisationId, sql`lower(btrim(${t.branchCode}))`),
+  uniqueIndex('partner_branches_organisation_id_uq').on(t.organisationId, t.id),
+  index('partner_branches_organisation_status_idx').on(t.organisationId, t.status),
+])
+
+export const partnerMemberships = pgTable('partner_memberships', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull().references(() => partnerOrganisations.id, { onDelete: 'restrict' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  role: text('role').$type<'organisation_admin' | 'branch_manager' | 'sales_agent' | 'finance_coordinator' | 'read_only'>().notNull(),
+  status: text('status').notNull().default('invited'),
+  invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+  activatedBy: uuid('activated_by').references(() => users.id, { onDelete: 'set null' }),
+  activatedAt: timestamp('activated_at', { withTimezone: true }),
+  suspendedBy: uuid('suspended_by').references(() => users.id, { onDelete: 'set null' }),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspensionReason: text('suspension_reason'),
+  revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revocationReason: text('revocation_reason'),
+  version: integer('version').default(1).notNull(),
+  ...timestamps(),
+}, (t) => [
+  check('partner_memberships_role_check', sql`${t.role} in ('organisation_admin', 'branch_manager', 'sales_agent', 'finance_coordinator', 'read_only')`),
+  check('partner_memberships_status_check', sql`${t.status} in ('invited', 'active', 'suspended', 'revoked')`),
+  check('partner_memberships_version_check', sql`${t.version} > 0`),
+  check('partner_memberships_invited_actor_check', sql`${t.status} <> 'invited' or ${t.invitedBy} is not null`),
+  check('partner_memberships_active_timestamp_check', sql`${t.status} <> 'active' or (${t.activatedAt} is not null and ${t.activatedBy} is not null)`),
+  check('partner_memberships_suspension_timestamp_check', sql`${t.status} <> 'suspended' or (${t.suspendedAt} is not null and ${t.suspendedBy} is not null and length(btrim(coalesce(${t.suspensionReason}, ''))) >= 10)`),
+  check('partner_memberships_revocation_timestamp_check', sql`${t.status} <> 'revoked' or (${t.revokedAt} is not null and ${t.revokedBy} is not null and length(btrim(coalesce(${t.revocationReason}, ''))) >= 10)`),
+  uniqueIndex('partner_memberships_organisation_user_uq').on(t.organisationId, t.userId).where(sql`${t.status} <> 'revoked'`),
+  uniqueIndex('partner_memberships_organisation_id_uq').on(t.organisationId, t.id),
+  uniqueIndex('partner_memberships_organisation_id_user_uq').on(t.organisationId, t.id, t.userId),
+  index('partner_memberships_user_status_idx').on(t.userId, t.status),
+  index('partner_memberships_organisation_status_idx').on(t.organisationId, t.status),
+])
+
+/** Branch grants are revocable rows; membership role alone never grants cross-branch access. */
+export const partnerMembershipBranches = pgTable('partner_membership_branches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull(),
+  membershipId: uuid('membership_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+  assignedBy: uuid('assigned_by').references(() => users.id, { onDelete: 'set null' }),
+  assignedAt: timestamp('assigned_at', { withTimezone: true }).defaultNow().notNull(),
+  revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revocationReason: text('revocation_reason'),
+  ...timestamps(),
+}, (t) => [
+  foreignKey({
+    name: 'partner_membership_branches_membership_fk',
+    columns: [t.organisationId, t.membershipId],
+    foreignColumns: [partnerMemberships.organisationId, partnerMemberships.id],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'partner_membership_branches_branch_fk',
+    columns: [t.organisationId, t.branchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  check('partner_membership_branches_revocation_check', sql`(${t.revokedAt} is null and ${t.revokedBy} is null and ${t.revocationReason} is null) or (${t.revokedAt} is not null and ${t.revokedBy} is not null and length(btrim(coalesce(${t.revocationReason}, ''))) >= 10)`),
+  uniqueIndex('partner_membership_branches_active_uq').on(t.organisationId, t.membershipId, t.branchId).where(sql`${t.revokedAt} is null`),
+  index('partner_membership_branches_branch_active_idx').on(t.organisationId, t.branchId, t.revokedAt),
+])
+
+/** Office-appointed or delegated partner invitations; the bearer token exists only as an auth challenge hash. */
+export const partnerInvitations = pgTable('partner_invitations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull(),
+  membershipId: uuid('membership_id').notNull(),
+  invitedUserId: uuid('invited_user_id').notNull(),
+  invitedRole: text('invited_role').notNull(),
+  authChallengeId: uuid('auth_challenge_id'),
+  invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+  status: text('status').notNull().default('draft'),
+  deliveryStatus: text('delivery_status').notNull().default('not_queued'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+  ...timestamps(),
+}, (t) => [
+  foreignKey({
+    name: 'partner_invitations_membership_user_fk',
+    columns: [t.organisationId, t.membershipId, t.invitedUserId],
+    foreignColumns: [partnerMemberships.organisationId, partnerMemberships.id, partnerMemberships.userId],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'partner_invitations_challenge_user_fk',
+    columns: [t.invitedUserId, t.authChallengeId],
+    foreignColumns: [authChallenges.userId, authChallenges.id],
+  }).onDelete('restrict'),
+  uniqueIndex('partner_invitations_organisation_id_uq').on(t.organisationId, t.id),
+  check('partner_invitations_role_check', sql`${t.invitedRole} in ('organisation_admin', 'branch_manager', 'sales_agent', 'finance_coordinator', 'read_only')`),
+  check('partner_invitations_status_check', sql`${t.status} in ('draft', 'pending_delivery', 'sent', 'accepted', 'expired', 'revoked')`),
+  check('partner_invitations_delivery_status_check', sql`${t.deliveryStatus} in ('not_queued', 'queued', 'sent', 'failed', 'unknown')`),
+  check('partner_invitations_acceptance_check', sql`(${t.status} = 'accepted' and ${t.acceptedAt} is not null and ${t.authChallengeId} is not null) or (${t.status} <> 'accepted' and ${t.acceptedAt} is null)`),
+  check('partner_invitations_sent_timestamp_check', sql`${t.status} <> 'sent' or ${t.sentAt} is not null`),
+  check('partner_invitations_delivery_timestamp_check', sql`${t.deliveryStatus} <> 'sent' or ${t.sentAt} is not null`),
+  check('partner_invitations_revocation_timestamp_check', sql`(${t.status} = 'revoked' and ${t.revokedAt} is not null and ${t.revokedBy} is not null) or (${t.status} <> 'revoked' and ${t.revokedAt} is null and ${t.revokedBy} is null)`),
+  uniqueIndex('partner_invitations_challenge_uq').on(t.authChallengeId).where(sql`${t.authChallengeId} is not null`),
+  uniqueIndex('partner_invitations_one_pending_per_membership_uq').on(t.membershipId).where(sql`${t.status} in ('draft', 'pending_delivery', 'sent')`),
+  index('partner_invitations_organisation_status_idx').on(t.organisationId, t.status, t.createdAt),
+])
+
+/** Captures initial branch scope; active scopes are copied to membership branch grants on acceptance. */
+export const partnerInvitationBranches = pgTable('partner_invitation_branches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull(),
+  invitationId: uuid('invitation_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({
+    name: 'partner_invitation_branches_invitation_fk',
+    columns: [t.organisationId, t.invitationId],
+    foreignColumns: [partnerInvitations.organisationId, partnerInvitations.id],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'partner_invitation_branches_branch_fk',
+    columns: [t.organisationId, t.branchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  uniqueIndex('partner_invitation_branches_invitation_branch_uq').on(t.invitationId, t.branchId),
+])
+
 /** Office-created intake remains separate until the applicant verifies and claims it. */
 export const applicationIntakes = pgTable('application_intakes', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -184,6 +383,9 @@ export const applicationIntakes = pgTable('application_intakes', {
   phone: text('phone'),
   category: financeCategoryEnum('category').notNull(),
   assetTypeId: uuid('asset_type_id').references(() => assetTypes.id, { onDelete: 'set null' }),
+  partnerOrganisationId: uuid('partner_organisation_id').references(() => partnerOrganisations.id, { onDelete: 'set null' }),
+  partnerBranchId: uuid('partner_branch_id'),
+  partnerAgentUserId: uuid('partner_agent_user_id').references(() => users.id, { onDelete: 'set null' }),
   industryNameSnapshot: text('industry_name_snapshot'),
   assetCategoryNameSnapshot: text('asset_category_name_snapshot'),
   assetTypeNameSnapshot: text('asset_type_name_snapshot'),
@@ -203,6 +405,12 @@ export const applicationIntakes = pgTable('application_intakes', {
   uniqueIndex('application_intakes_reference_uq').on(t.reference),
   uniqueIndex('application_intakes_token_hash_uq').on(t.tokenHash),
   index('application_intakes_email_fingerprint_status_idx').on(t.applicantEmailFingerprint, t.status),
+  foreignKey({
+    name: 'application_intakes_partner_branch_fk',
+    columns: [t.partnerOrganisationId, t.partnerBranchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  check('application_intakes_partner_branch_consistency_check', sql`${t.partnerBranchId} is null or ${t.partnerOrganisationId} is not null`),
   check('application_intakes_pii_consistency_check', sql`(${t.applicantPiiCiphertext} is null and ${t.applicantEmailFingerprint} is null) or (${t.applicantPiiCiphertext} is not null and ${t.applicantEmailFingerprint} is not null)`),
   check('application_intakes_pii_envelope_consistency_check', sql`${t.applicantPiiCiphertext} is null or (${t.applicantEmail} is null and ${t.applicantName} is null and ${t.phone} is null)`),
   index('application_intakes_creator_idx').on(t.creatorUserId, t.createdAt),
@@ -434,14 +642,28 @@ export const consentRecords = pgTable('consent_records', {
 export const referrals = pgTable('referrals', {
   id: uuid('id').defaultRandom().primaryKey(),
   partnerUserId: uuid('partner_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  organisationId: uuid('organisation_id').references(() => partnerOrganisations.id, { onDelete: 'set null' }),
+  branchId: uuid('branch_id'),
+  agentUserId: uuid('agent_user_id').references(() => users.id, { onDelete: 'set null' }),
   code: text('code').notNull(),
   applicationId: uuid('application_id').references(() => financeApplications.id, { onDelete: 'set null' }),
   referredAt: timestamp('referred_at', { withTimezone: true }).defaultNow().notNull(),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}).notNull(),
-}, (t) => [index('referrals_code_idx').on(t.code), index('referrals_partner_idx').on(t.partnerUserId)])
+}, (t) => [
+  foreignKey({
+    name: 'referrals_partner_branch_fk',
+    columns: [t.organisationId, t.branchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  check('referrals_partner_branch_consistency_check', sql`${t.branchId} is null or ${t.organisationId} is not null`),
+  index('referrals_code_idx').on(t.code),
+  index('referrals_partner_idx').on(t.partnerUserId),
+  index('referrals_organisation_agent_idx').on(t.organisationId, t.agentUserId, t.referredAt),
+])
 
 export const partnerRegistrations = pgTable('partner_registrations', {
   id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').references(() => partnerOrganisations.id, { onDelete: 'set null' }),
   userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
   businessName: text('business_name').notNull(),
   contactName: text('contact_name').notNull(),
@@ -452,7 +674,11 @@ export const partnerRegistrations = pgTable('partner_registrations', {
   canUploadSupportingDocuments: boolean('can_upload_supporting_documents').default(false).notNull(),
   details: jsonb('details').$type<Record<string, unknown>>().default({}).notNull(),
   ...timestamps(),
-}, (t) => [uniqueIndex('partner_registrations_referral_code_uq').on(t.referralCode), index('partner_registrations_status_idx').on(t.status)])
+}, (t) => [
+  uniqueIndex('partner_registrations_referral_code_uq').on(t.referralCode),
+  index('partner_registrations_status_idx').on(t.status),
+  index('partner_registrations_organisation_idx').on(t.organisationId),
+])
 
 /** Immutable, versioned fee terms configured and activated separately for each merchant partner. */
 export const partnerCommercialTerms = pgTable('partner_commercial_terms', {
@@ -629,8 +855,14 @@ export const settlementRecords = pgTable('settlement_records', {
   partnerRegistrationId: uuid('partner_registration_id').notNull().references(() => partnerRegistrations.id, { onDelete: 'restrict' }),
   partnerCommercialTermsId: uuid('partner_commercial_terms_id').references(() => partnerCommercialTerms.id, { onDelete: 'restrict' }),
   partnerUserId: uuid('partner_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  partnerOrganisationId: uuid('partner_organisation_id').references(() => partnerOrganisations.id, { onDelete: 'set null' }),
+  partnerBranchId: uuid('partner_branch_id'),
+  partnerAgentUserId: uuid('partner_agent_user_id').references(() => users.id, { onDelete: 'set null' }),
   applicationReferenceSnapshot: text('application_reference_snapshot').notNull(),
   partnerBusinessNameSnapshot: text('partner_business_name_snapshot').notNull(),
+  partnerOrganisationNameSnapshot: text('partner_organisation_name_snapshot'),
+  partnerBranchCodeSnapshot: text('partner_branch_code_snapshot'),
+  partnerAgentNameSnapshot: text('partner_agent_name_snapshot'),
   settlementReference: text('settlement_reference').notNull(),
   currency: text('currency').notNull().default('ZAR'),
   approvedFinanceAmountCents: bigint('approved_finance_amount_cents', { mode: 'number' }).notNull(),
@@ -651,6 +883,14 @@ export const settlementRecords = pgTable('settlement_records', {
   recordedBy: uuid('recorded_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
+  foreignKey({
+    name: 'settlement_records_partner_branch_fk',
+    columns: [t.partnerOrganisationId, t.partnerBranchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  check('settlement_records_partner_branch_consistency_check', sql`${t.partnerBranchId} is null or ${t.partnerOrganisationId} is not null`),
+  check('settlement_records_partner_organisation_snapshot_check', sql`(${t.partnerOrganisationId} is null and ${t.partnerOrganisationNameSnapshot} is null) or (${t.partnerOrganisationId} is not null and ${t.partnerOrganisationNameSnapshot} is not null)`),
+  check('settlement_records_partner_branch_snapshot_check', sql`(${t.partnerBranchId} is null and ${t.partnerBranchCodeSnapshot} is null) or (${t.partnerBranchId} is not null and ${t.partnerBranchCodeSnapshot} is not null)`),
   uniqueIndex('settlement_records_reference_uq').on(t.settlementReference),
   uniqueIndex('settlement_records_application_uq').on(t.applicationId),
   index('settlement_records_partner_idx').on(t.partnerUserId, t.settledAt),
@@ -720,6 +960,7 @@ export const authChallenges = pgTable('auth_challenges', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   uniqueIndex('auth_challenges_token_hash_uq').on(t.tokenHash),
+  uniqueIndex('auth_challenges_user_id_id_uq').on(t.userId, t.id),
   check('auth_challenges_purpose_check', sql`${t.purpose} in ('email_verification', 'password_recovery', 'account_invitation')`),
   index('auth_challenges_user_purpose_idx').on(t.userId, t.purpose, t.expiresAt),
 ])

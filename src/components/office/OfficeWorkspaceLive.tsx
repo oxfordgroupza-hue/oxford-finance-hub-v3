@@ -458,7 +458,12 @@ export function OfficeWorkspaceLive({ data }: { data: OfficeData }) {
 
           {view === 'partners' && (
             <section className="rounded-sm border border-border bg-card p-5">
-              <h2 className="text-xl">Partner registrations</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-xl">Partner registrations</h2>
+                <a href="/office/partner-organisations" className="inline-flex rounded-sm border border-gold/50 px-3 py-2 text-xs font-semibold text-gold transition hover:bg-gold/10">
+                  Manage partner organisations and branches
+                </a>
+              </div>
               <div className="mt-4 divide-y divide-border">
                 {data.partners.map((partner) => <div key={partner.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
                   <div><p className="font-medium">{partner.businessName}</p><p className="mt-1 text-xs text-muted-foreground">{partner.contactName} · {partner.email}</p><p className="mt-1 text-xs text-muted-foreground">Referral code: {partner.referralCode || 'Not issued'}</p></div>

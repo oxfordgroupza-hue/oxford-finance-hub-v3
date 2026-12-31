@@ -195,4 +195,36 @@ These are **source-model corrections only**. No SQL was executed, no database sc
 1. The database still has no Oxford-owned migration ledger. Do not invent M2–M27 applied timestamps or create a verified legacy baseline record until the historical SQL SHA-256 manifest and a reviewed baseline-attestation procedure are ready.
 2. Function-body comparison, complete constraint/index semantics outside the compared declarations, permissions/grants/RLS inventory and historical migration checksums remain separate evidence tasks.
 3. The legacy archive still has PostgreSQL function bodies and embedded transaction-control statements. Never feed those files to a semicolon-splitting migration helper.
-4. New partner organisation/branch tables remain uncreated in Preview. Their additive schema and M28 migration must be reviewed separately; no migration is authorised by this read-only comparison.
+4. The six partner organisation/branch/membership/invitation table definitions and nullable attribution columns have since been added to the local Drizzle source model only. They are not present in Preview; no M28 SQL file, migration execution or data backfill has been created or applied. Review the source model and remaining baseline evidence before drafting M28.
+5. Source-only Office/partner routes and server actions are now drafted in `src/lib/partner-organisation-actions.ts`, `src/routes/office.partner-organisations.tsx`, `src/routes/partner-organisation.tsx` and `src/routes/partner-invitation.tsx`. Every new organisation server function checks `OXFORD_PARTNER_ORGANISATIONS_ENABLED === 'true'` before querying the new tables. This variable is not set in Preview or Production; new routes are intentionally non-operational until M28 schema review and Preview acceptance. Invitation email content is tested with mocked fetch only; no email was sent.
+
+## 12. Preview database grants and row-level-security audit — 2026-12-31
+
+Target: the same isolated Neon Preview branch and database identified in section 11. All queries were read-only catalogue inspections.
+
+### Observed controls
+
+- [VERIFIED] None of the 43 existing public tables has PostgreSQL row-level security enabled or forced.
+- [VERIFIED] No PostgreSQL policies are defined in the public schema.
+- [VERIFIED] `oxford_hub_runtime` has SELECT, INSERT, UPDATE and DELETE privileges on all 43 public tables. It has no table-level TRUNCATE, REFERENCES or TRIGGER grants in the inspected table-grant inventory. It does not have `BYPASSRLS`, superuser, create-role or create-database attributes.
+- [VERIFIED] `oxford_finance_hub_owner` owns all 43 inspected application tables. It has the full table privilege set including TRUNCATE, REFERENCES and TRIGGER with grant option. Its role attributes include role/database creation and replication privileges, and it is a member of the Neon-managed `neon_superuser` role. This is a highly privileged migration/owner identity and must not be used by request-handling code.
+- [VERIFIED] Default privileges for objects created by `oxford_finance_hub_owner` grant `oxford_hub_runtime` SELECT, INSERT, UPDATE and DELETE on future tables, and SELECT/USAGE on future sequences. Any new table created by M28 will therefore inherit broad runtime CRUD grants unless the migration explicitly changes that default or revokes individual privileges.
+- [VERIFIED] The existing `audit_events` table has database triggers rejecting UPDATE, DELETE and TRUNCATE. `permission_audit_log` has the same protections. `settlement_records` and `settlement_adjustments` also have database-level mutation-prevention triggers. Partner lifecycle changes should use the protected central `audit_events` stream; their trigger-function bodies still need inclusion in the historical SQL checksum/function-body review.
+
+### Security assessment
+
+The current application relies on Cloudflare server-side authorisation as the primary row and object access boundary. The runtime role's lack of `BYPASSRLS` does not help while RLS is disabled on every table. A query defect or injection in a server route could therefore expose or alter rows outside the requesting person's intended scope, subject to application query construction and the runtime role's grants.
+
+This is a release-hardening gap, not proof that a customer-facing vulnerability is currently exploitable. No unauthenticated database access or injection was tested. The catalogue inspection cannot establish whether every application query is safe.
+
+### Required remediation before public finance production use
+
+1. Complete a route-by-route inventory of data access, transactions, connection pooling and every write/query that handles customer, partner, office or service principals.
+2. Design database-enforced tenant/branch isolation for partner data and appropriate customer/office controls. Do not use a client-supplied identifier or an unsigned custom session variable as database identity evidence.
+3. Prove transaction-scoped identity context cannot leak across pooled Hyperdrive connections. Test rollback, exception, timeout and concurrent-request paths.
+4. Implement and test RLS policies and narrowly scoped grants in an isolated migration branch. Include both positive and negative cross-tenant tests under the actual `oxford_hub_runtime` role, not the owner role.
+5. Re-evaluate whether runtime DELETE is required. Prefer append-only lifecycle/audit records and explicit soft-revocation for records requiring historical evidence.
+6. Review default privileges so new tables do not silently inherit access broader than their data classification requires.
+7. Keep the owner credential out of application runtime and restrict it to controlled migrations and recovery.
+
+No RLS, role, privilege, grant, default-privilege or database setting was changed during this inspection. Do not apply a blanket RLS migration: current server code has not yet been proven to set a reliable per-request database identity context.

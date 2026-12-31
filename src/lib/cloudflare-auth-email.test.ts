@@ -1,14 +1,18 @@
-﻿import { beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerEnv } from './server-runtime-env'
 import { getRequest } from '@tanstack/react-start/server'
 import { isApprovedCloudflarePreviewRequest, isApprovedCloudflareProductionRequest } from './document-storage-security'
-import { assertOxfordAuthEmailConfigured, assertOxfordAuthEmailRecipientAllowed, assertOxfordCustomerRegistrationAllowed } from './cloudflare-auth-email'
+import { assertOxfordAuthEmailConfigured, assertOxfordAuthEmailRecipientAllowed, assertOxfordCustomerRegistrationAllowed, sendOxfordAuthEmail } from './cloudflare-auth-email'
 
 vi.mock('./server-runtime-env', () => ({ getServerEnv: vi.fn() }))
 vi.mock('@tanstack/react-start/server', () => ({ getRequest: vi.fn() }))
 vi.mock('./document-storage-security', () => ({ isApprovedCloudflarePreviewRequest: vi.fn(), isApprovedCloudflareProductionRequest: vi.fn() }))
 
 const values: Record<string, string | undefined> = {}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 beforeEach(() => {
   for (const key of Object.keys(values)) delete values[key]
@@ -106,6 +110,79 @@ describe('Oxford authentication email recipient restrictions', () => {
   })
 })
 
+
+describe('Oxford partner invitation email', () => {
+  it('sends a partner-specific single-use invitation message using the approved Preview origin', async () => {
+    values.CONTEXT = 'cloudflare-preview'
+    values.OXFORD_EMAIL_DELIVERY_ENABLED = 'true'
+    values.BREVO_API_KEY = 'test-key'
+    values.OXFORD_NOTIFICATION_FROM_EMAIL = 'sender@example.com'
+    values.OXFORD_NOTIFICATION_FROM_NAME = 'Oxford Business Group'
+    values.OXFORD_NOTIFICATION_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+    values.OXFORD_INITIAL_SUPER_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 201 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await sendOxfordAuthEmail({
+      to: 'oxfordbusinessgroup@outlook.com',
+      name: '<Test Invitee>',
+      url: 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/partner-invitation?token=opaque-token',
+      purpose: 'partner_invitation',
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const request = fetchMock.mock.calls[0]
+    expect(request[0]).toBe('https://api.brevo.com/v3/smtp/email')
+    const body = JSON.parse(String(request[1]?.body))
+    expect(body.subject).toBe('Oxford Finance Hub | Partner organisation invitation')
+    expect(body.htmlContent).toContain('Accept your partner organisation invitation')
+    expect(body.htmlContent).toContain('sign in with that account before accepting')
+    expect(body.htmlContent).toContain('expires after 72 hours')
+    expect(body.htmlContent).toContain('&lt;Test Invitee&gt;')
+    expect(body.htmlContent).toContain('partner-invitation?token=opaque-token')
+  })
+
+  it('does not send an invitation to a non-allowlisted Preview recipient', async () => {
+    values.CONTEXT = 'cloudflare-preview'
+    values.OXFORD_EMAIL_DELIVERY_ENABLED = 'true'
+    values.BREVO_API_KEY = 'test-key'
+    values.OXFORD_NOTIFICATION_FROM_EMAIL = 'sender@example.com'
+    values.OXFORD_NOTIFICATION_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+    values.OXFORD_INITIAL_SUPER_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(sendOxfordAuthEmail({
+      to: 'other@example.com',
+      name: 'Other Person',
+      url: 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/partner-invitation?token=opaque-token',
+      purpose: 'partner_invitation',
+    })).rejects.toThrow('Preview email delivery is restricted to the configured Oxford test recipient.')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a partner invitation link that leaves the approved Preview host', async () => {
+    values.CONTEXT = 'cloudflare-preview'
+    values.OXFORD_EMAIL_DELIVERY_ENABLED = 'true'
+    values.BREVO_API_KEY = 'test-key'
+    values.OXFORD_NOTIFICATION_FROM_EMAIL = 'sender@example.com'
+    values.OXFORD_NOTIFICATION_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+    values.OXFORD_INITIAL_SUPER_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(sendOxfordAuthEmail({
+      to: 'oxfordbusinessgroup@outlook.com',
+      name: 'Oxford Admin',
+      url: 'https://attacker.example/partner-invitation?token=opaque-token',
+      purpose: 'partner_invitation',
+    })).rejects.toThrow('Preview account links must remain on the same approved isolated Preview host.')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
 
 describe('Oxford customer registration gate', () => {
   it('restricts initial registration to the designated administrator mailbox', () => {
