@@ -572,3 +572,35 @@ Required correction:
 Release gate:
 - No production schema migration or partner-account conversion until a reviewed migration plan has been tested against a copy of production data and all legacy referral and commercial-terms relationships have been reconciled.
 - Do not treat an office-created pending organisation as an approved partner or permit referral, customer-data or document access until the applicable checks and approvals are complete.
+
+
+### F-028 — Partner-assisted intake cannot complete a customer application onsite
+**Severity:** Critical (core partner sales workflow / application origination)  
+**Status:** Confirmed source gap; implementation not started
+
+Evidence:
+- `src/lib/office-intake-actions.ts`, `createPartnerApplicantIntake`, creates an `application_intakes` row containing only the applicant contact envelope, applicant type, finance category and catalogue asset, then queues an email invitation for the applicant to claim the intake.
+- The same module's `requireIntakePartner` authorises only an approved partner account and `createPartnerApplicantIntake` is explicitly documented as creating a minimal starter intake.
+- `src/components/partner/PartnerReferralStarter.tsx` describes the process as a starter record and explicitly tells the partner that the applicant must use their own account, verify their email and complete the protected application themselves. The UI does not offer a partner-assisted full application mode.
+- `src/lib/application-actions.ts`, `submitFinanceApplication`, requires an active authenticated customer account with `own_applications.create`, verifies the session identity, requires the form email to match that identity, and records the submission against the authenticated customer. A partner user cannot use this endpoint to complete an application on behalf of a customer.
+- The full application wizard collects identity, address, employment or business, financial, asset and consent information, but the current partner portal has no delegated customer session, customer co-sign/confirmation stage, onsite identity/authority verification workflow or separate partner-agent actor attribution.
+
+Impact:
+- A dealer or partner sales agent can introduce a lead but cannot start and complete the customer's full application onsite as required.
+- The customer must independently create an account, verify email and complete the application later. This adds friction and excludes assisted applicants who need help or do not have immediate access to email or a suitable device.
+- Simply allowing a partner to call the customer-only submission endpoint or reusing partner credentials would undermine customer ownership, consent and audit integrity.
+
+Required correction:
+1. Add an explicit application-origin mode: customer self-service, office-assisted, or partner-assisted. Persist the originating organisation, branch, partner user/agent and channel separately from the customer/applicant identity.
+2. Provide a partner-assisted application workspace that can capture the full application with the customer present, without granting the partner unrestricted access to customer accounts or allowing the partner to impersonate the customer.
+3. Implement an applicant authority and confirmation stage. The customer must review the information, receive clear privacy/credit-check/provider-sharing disclosures, give the required consents, and personally confirm/sign the application using an independently verifiable method appropriate to the final legal/compliance design. A partner checkbox alone is not customer consent.
+4. Separate the partner agent's authenticated identity and actions from the applicant's identity and declarations. Record who entered each section, who reviewed it, what the customer confirmed, consent wording/version, timestamps, and relevant request/session evidence. Do not treat IP address or user-agent as proof of identity.
+5. Support a safe save-and-resume process when customer confirmation is not immediately available. Until customer confirmation is complete, the record must remain a clearly marked assisted draft and must not be treated as a submitted application or sent to a funder.
+6. Enforce organisation, branch and agent scope server-side for every read, edit, upload and submit operation. A partner must not view other partners' applications or access private customer documents unless explicitly authorised for that application and purpose.
+7. Preserve the existing customer self-service flow and office intake flow. Reuse shared validation and application services where appropriate, but do not weaken the customer-only submission boundary to make partner-assisted intake work.
+8. Add end-to-end tests for customer present/absent, consent declined, expired confirmation, agent switching, branch boundary, organisation boundary, duplicate submission, document access, audit attribution and customer withdrawal/correction.
+9. Implement the cloud assisted flow first; the Windows desktop client must consume the same secure server APIs and central application records.
+
+Release gate:
+- The partner may prepare and assist with an application, but cannot assert customer consent or submit on the customer's behalf without the approved customer confirmation mechanism.
+- No live customer PII collection or production submission should be enabled until the workflow, security model, consent wording and South African compliance requirements have been reviewed and tested.
