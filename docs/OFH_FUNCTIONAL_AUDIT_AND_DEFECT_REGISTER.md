@@ -831,3 +831,19 @@ Correction:
 
 Verification boundary:
 - Source changes were fetched and committed. The tests have not been executed, and no concurrent database integration test has yet been run. Confirm Drizzle-generated SQL and transaction behaviour in a disposable Preview database before production release. No database schema or production data was changed.
+
+
+## 31 December 2026 — partner payout adjustment scope correction
+
+Finding:
+- The partner payout loader previously fetched only the latest 500 adjustment rows for the partner, then aggregated those rows across all settlements.
+- Confirmed payouts are independently limited to the latest 250 settlements. With sufficiently many older adjustments, the 500-row adjustment limit could exclude an adjustment belonging to a settlement still displayed in the 250-row payout list, causing the displayed net payout to be wrong.
+
+Correction:
+- The loader now fetches the 250 displayed confirmed settlements first.
+- It then retrieves adjustments only for those settlement IDs and the signed-in partner, with no unrelated historical adjustment rows competing for the result limit.
+- The empty-settlement case skips the adjustment query.
+- This retains partner-level isolation and keeps Oxford fee components out of the partner response.
+
+Verification boundary:
+- The source update is committed. It has not been typechecked or exercised against Preview data. Add a regression/integration case with more than 500 older adjustment rows and a recent displayed settlement before release.
