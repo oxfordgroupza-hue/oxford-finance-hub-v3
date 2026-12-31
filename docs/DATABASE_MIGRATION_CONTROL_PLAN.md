@@ -306,3 +306,26 @@ M28 therefore has a broader schema-creation scope than append-only event protect
 
 This was a read-only inspection. No Preview database statement that changes data or schema was run; no migration was generated, applied or merged. The existing source schema is the design reference, but every proposed DDL statement still requires a source-to-catalogue comparison and disposable-branch test before approval.
 - [VERIFIED] The inspected existing `application_intakes`, `auth_challenges`, `notifications`, `audit_events` and `permission_audit_log` tables have row-level security disabled. The runtime role has SELECT/INSERT/UPDATE/DELETE but not TRUNCATE on these existing tables. The established application architecture therefore relies on server-side authorization checks rather than PostgreSQL RLS. M28 must not imply that tenant isolation is database-enforced; acceptance must include negative cross-organisation and cross-branch tests for every partner action, and the event table must receive stronger table-specific database immutability controls than the current generic CRUD grants.
+## 17. M28 migration draft and disposable-branch validation - 2026-12-31
+
+Migration artefact: `db/migrations/20261231_m28_partner_organisations_assisted_intake.sql`.
+
+SHA-256: `B18B0E2FB4E16854E9D70106985E90A03CD1FFDCD938422F86E0D4D603813739`.
+
+The migration is forward-only and includes fail-closed preconditions and postconditions. It creates the eight missing partner tables, adds the partner attribution columns and constraints to `application_intakes`, adds the composite `auth_challenges(user_id,id)` key, and installs the assisted-session event constraints, triggers and runtime privilege revocations. It reuses the existing `public.reject_oxford_history_mutation()` trigger function, whose UPDATE/DELETE/TRUNCATE behavior was verified from the Preview catalogue.
+
+### Test target and results
+
+- [VERIFIED] Disposable child branch: `m28-validation-2026-12-31` (`br-empty-river-bgnyzvgk`), parent `cloudflare-preview` (`br-autumn-rain-bgtzmfh8`). A dedicated 0.25-CU read-write endpoint was created for the test branch.
+- [VERIFIED] The migration's precondition query returned `m28_preconditions_pass = 1` on the original shared Preview branch. This was a read-only query.
+- [VERIFIED] All 40 DDL statements completed successfully in one transaction on the disposable child branch. The precondition and postcondition queries were then executed separately against their respective branches.
+- [VERIFIED] The database now has 51 public tables on the child branch, including all eight M28 tables.
+- [VERIFIED] The migration postcondition query returned `m28_postconditions_pass = 1` on the child branch.
+- [VERIFIED] The runtime role successfully inserted an `invitation_sent` event. Runtime UPDATE, DELETE and TRUNCATE attempts were rejected by table privileges.
+- [VERIFIED] Owner-level UPDATE, DELETE and TRUNCATE attempts were rejected by the event-table triggers. The original event remained present and unchanged after all six attempts.
+- [VERIFIED] Duplicate open intake for the same organisation/email fingerprint was rejected by `application_intakes_partner_open_email_uq`.
+- [VERIFIED] Cross-organisation membership-branch, invitation-branch and intake-branch assignments were rejected by their composite foreign keys.
+- [VERIFIED] The event actor FK and all lifecycle actor FKs whose corresponding state checks require retained attribution use `ON DELETE RESTRICT`.
+- [VERIFIED] Local suite: 314 tests across 46 files passed; TypeScript passed; ESLint reported zero errors and two existing generated declaration warnings; Cloudflare client and SSR build passed; `git diff --check` passed.
+
+The disposable branch contains clearly labelled M28 test fixtures. It is not connected to the Preview Worker. It has not been merged into its parent. No statement that changes schema or data was run against the shared Preview branch or Production. The migration is a reviewed draft, not an approved deployment. Do not call `complete_database_migration` with `apply_changes=true`, merge the disposable branch, or run the SQL against shared Preview/Production without explicit approval.

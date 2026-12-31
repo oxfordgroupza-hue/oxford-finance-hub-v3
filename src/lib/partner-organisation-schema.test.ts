@@ -271,6 +271,18 @@ describe('partner organisation schema', () => {
       foreignKey.reference().columns.some((column) => column.name === 'actor_user_id'),
     )
     expect(actorUserForeignKey?.onDelete).toBe('restrict')
+    const immutableActorFields = [
+      [partnerOrganisations, 'approved_by'], [partnerOrganisations, 'suspended_by'], [partnerOrganisations, 'declined_by'], [partnerOrganisations, 'closed_by'],
+      [partnerBranches, 'suspended_by'], [partnerBranches, 'closed_by'],
+      [partnerMemberships, 'invited_by'], [partnerMemberships, 'activated_by'], [partnerMemberships, 'suspended_by'], [partnerMemberships, 'revoked_by'],
+      [partnerMembershipBranches, 'revoked_by'], [partnerInvitations, 'revoked_by'], [partnerAssistedSessions, 'cancelled_by'],
+    ] as const
+    for (const [table, field] of immutableActorFields) {
+      const foreignKey = config(table).foreignKeys.find((candidate) =>
+        candidate.reference().columns.some((column) => column.name === field),
+      )
+      expect(foreignKey?.onDelete).toBe('restrict')
+    }
     expect(columnNames(partnerAssistedSessionEvents)).toEqual(expect.arrayContaining([
       'session_id',
       'organisation_id',
