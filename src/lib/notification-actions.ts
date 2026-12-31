@@ -193,12 +193,12 @@ export const processNotificationQueue = createServerFn({ method: 'POST' }).handl
   const senderName = getServerEnv('OXFORD_NOTIFICATION_FROM_NAME') || 'Oxford Finance Hub'
   if (!apiKey || !senderEmail) throw new Error('Brevo sender configuration is incomplete.')
 
-  // Recover messages left in "processing" after a timed-out function invocation.
-  // The conditional claim below prevents two office users from sending the same row.
+  // A timed-out provider request may already have been accepted. Never turn an
+  // abandoned send into an automatic retry; it requires provider-side reconciliation.
   const staleBefore = new Date(Date.now() - 15 * 60 * 1000)
   await db.update(notifications).set({
-    status: 'failed',
-    lastError: 'Recovered an interrupted delivery attempt. It is eligible for a controlled retry.',
+    status: 'delivery_unknown',
+    lastError: 'Provider acceptance could not be confirmed after an interrupted attempt. Reconcile with Brevo before any manual retry.',
     updatedAt: new Date(),
   }).where(and(
     eq(notifications.channel, 'email'),
@@ -257,28 +257,64 @@ export const processNotificationQueue = createServerFn({ method: 'POST' }).handl
           to: [{ email: recipient }],
           subject: content.subject,
           htmlContent,
-          textContent: `${content.heading}\n\n${content.message}${actionUrl ? `\n\nContinue securely: ${actionUrl}` : ''}\n\nOxford Business Group`,
+          textContent: content.heading + '\n\n' + content.message +
+            (actionUrl ? '\n\nContinue securely: ' + actionUrl : '') + '\n\nOxford Business Group',
+          // Stable UUID per notification; Brevo documents a 30-minute idempotency window.
+          headers: { idempotencyKey: item.id },
         }),
       })
-      if (!response.ok) throw new Error(`Brevo delivery failed with HTTP ${response.status}.`)
-      await db.update(notifications).set({
-        status: 'sent',
-        lastError: null,
-        sentAt: new Date(),
-        updatedAt: new Date(),
-      }).where(eq(notifications.id, item.id))
-      await db.insert(auditEvents).values({
-        actorUserId: session.user.id,
-        event: 'notification.email_sent',
-        resource: 'notification',
-        resourceId: item.id,
-        details: { template: item.template, recipientDomain: recipient.split('@')[1] ?? '' },
-      })
+      if (!response.ok) {
+        const retryableRejection = response.status >= 400 && response.status < 500
+        await db.update(notifications).set({
+          status: retryableRejection ? 'failed' : 'delivery_unknown',
+          lastError: retryableRejection
+            ? 'Brevo rejected the request with HTTP ' + response.status + '.'
+            : 'Brevo returned HTTP ' + response.status + '; provider acceptance is uncertain and requires reconciliation.',
+          updatedAt: new Date(),
+        }).where(eq(notifications.id, item.id))
+        failed++
+        continue
+      }
+
+      // Once Brevo accepts the request, later database/audit failures must not
+      // turn this notification back into a retryable failure.
+      try {
+        await db.update(notifications).set({
+          status: 'sent',
+          lastError: null,
+          sentAt: new Date(),
+          updatedAt: new Date(),
+        }).where(eq(notifications.id, item.id))
+      } catch {
+        await db.update(notifications).set({
+          status: 'delivery_unknown',
+          lastError: 'Brevo accepted the request, but the sent state could not be persisted. Reconcile with Brevo before retrying.',
+          updatedAt: new Date(),
+        }).where(eq(notifications.id, item.id)).catch(() => undefined)
+        failed++
+        continue
+      }
+
+      // Audit failure is not a delivery failure and must not trigger a resend.
+      try {
+        await db.insert(auditEvents).values({
+          actorUserId: session.user.id,
+          event: 'notification.email_sent',
+          resource: 'notification',
+          resourceId: item.id,
+          details: { template: item.template, recipientDomain: recipient.split('@')[1] ?? '' },
+        })
+      } catch {
+        // The notification remains sent; audit repair is handled separately.
+      }
       sent++
     } catch (error) {
+      // A fetch/network exception can occur after provider acceptance.
       await db.update(notifications).set({
-        status: 'failed',
-        lastError: error instanceof Error ? error.message.slice(0, 180) : 'Email delivery failed.',
+        status: 'delivery_unknown',
+        lastError: error instanceof Error
+          ? 'Delivery outcome unknown: ' + error.message.slice(0, 130)
+          : 'Delivery outcome unknown after an interrupted provider request.',
         updatedAt: new Date(),
       }).where(eq(notifications.id, item.id))
       failed++
