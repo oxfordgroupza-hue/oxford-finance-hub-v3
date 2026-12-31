@@ -879,10 +879,19 @@ Correction:
 - Explicit 4xx provider rejections remain in the bounded retry path; the existing five-attempt backoff still applies.
 
 Operational limitation:
-- `delivery_unknown` currently requires provider-side reconciliation. The existing queue view can expose the status, but a controlled office reconciliation action (confirm delivered / confirm not accepted and requeue with an audit reason) is still required. Do not manually reset these rows without checking Brevo.
+- `delivery_unknown` currently requires provider-side reconciliation. The server-side queue data action returns the status, but the repository contains no dedicated notification-management route or controlled office reconciliation action. Both the operational UI and audited reconciliation workflow are still required. Do not manually reset these rows without checking Brevo.
 - The provider's 30-minute idempotency window does not establish permanent exactly-once delivery. It is an additional duplicate guard, not a replacement for reconciliation.
 
 Verification boundary:
 - Updated source was fetched again and confirms the stable idempotency key, no automatic retry of `delivery_unknown`, separate sent-state persistence and isolated audit handling.
 - No email was sent, no provider credentials were used, and no database rows were changed by this source edit.
 - Automated tests, typecheck, and Preview failure-injection tests remain outstanding.
+
+
+### F-035 — no operational notification queue interface or reconciliation controls
+- Severity: High for customer communication operations.
+- Source evidence: `src/lib/notification-actions.ts` exposes `getNotificationQueue` and `processNotificationQueue`, but the repository route tree contains no dedicated notification-management route. No consumer of `getNotificationQueue` was found in the source search.
+- Impact: staff cannot reliably inspect queued, sent, failed, skipped, processing or delivery-unknown messages through a dedicated operational screen; ambiguous provider outcomes lack an audited resolution path.
+- Required implementation: permission-scoped queue screen with safe payload redaction, filters, attempt/error history, provider message IDs, delivery timestamps, and explicit actions. A `delivery_unknown` item must require provider-side reconciliation and a reasoned audited decision before any requeue; never silently retry it.
+- Guardrails: no raw invitation tokens, decrypted applicant PII, document contents or API secrets in queue listings. Requeue must preserve the original notification identity/idempotency history or create a linked new attempt record so the audit trail remains complete.
+- Status: defect documented; UI and reconciliation actions not implemented.
