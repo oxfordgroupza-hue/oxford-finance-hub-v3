@@ -409,7 +409,7 @@ Evidence:
 Required follow-up:
 - Preserve the M16 trigger and migration unchanged.
 - Add a migration/schema verification test or documented schema invariant so future schema regeneration cannot silently omit the trigger.
-- Verify the M16 migration is present in the target database's migration ledger and run a concurrent insert test against an isolated preview database before release. This audit did not query or mutate the live database.
+- Verify the M16 migration is present in the target database's migration ledger and run a concurrent insert test against an isolated preview database before release. The isolated Neon Preview branch `cloudflare-preview` (`br-autumn-rain-bgtzmfh8`, project `odd-field-47093538`) was subsequently inspected read-only on 2026-12-31. It contains the `application_documents_limit_before_insert` trigger and the exact M16 function body, including the parent-row `FOR UPDATE` lock and 20-document rejection. This confirms the guard is present in that Preview branch; it does not establish that the Production database has the trigger or that the migration is recorded in a ledger. No database rows or schema were changed by this inspection.
 - Do not add a second competing limit mechanism unless the existing trigger is proven absent or defective.
 
 ### F-020 — Stale upload recovery can overlap an earlier upload and delete its object
