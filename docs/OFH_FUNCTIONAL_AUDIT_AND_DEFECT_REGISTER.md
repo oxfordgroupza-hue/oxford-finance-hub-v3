@@ -863,3 +863,26 @@ Correction:
 Verification boundary:
 - Source was fetched after the edits; the obsolete helper is absent and the create paths use transactional notification/audit writes.
 - No automated tests or typecheck have run. Add a transaction rollback/failure-injection test and verify the notification worker's retry/idempotency behaviour before production release. Existing intake creation row is still created before the outbox transaction; if that transaction fails, it remains pending and can be safely retried/resubmitted by an office user.
+
+
+## 31 December 2026 — transactional email duplicate-delivery protection
+
+Finding:
+- The notification worker previously included the Brevo API call, the notification `sent` update and the audit-event insert in one catch boundary. If Brevo accepted the email but the audit insert failed, the catch path could mark the row `failed`, allowing a duplicate send.
+- A timed-out worker's stale `processing` row was automatically changed to `failed`, even though provider acceptance may have occurred before the timeout.
+- A network exception after request dispatch has an ambiguous outcome; treating it as a normal retryable failure risks sending the same customer invitation or status email twice.
+
+Correction:
+- Every Brevo transactional email now carries a stable UUID idempotency key derived from its notification row ID. Brevo documents a 30-minute idempotency window for transactional email requests. <https://developers.brevo.com/docs/heterogenous-versions-batch-emails>
+- A successful provider response is persisted as `sent` before audit logging. An audit failure no longer changes the notification delivery state.
+- A provider/network outcome that cannot be confirmed, a 5xx response, or a stale `processing` row is marked `delivery_unknown`; this state is excluded from the automatic `queued`/`failed` retry query.
+- Explicit 4xx provider rejections remain in the bounded retry path; the existing five-attempt backoff still applies.
+
+Operational limitation:
+- `delivery_unknown` currently requires provider-side reconciliation. The existing queue view can expose the status, but a controlled office reconciliation action (confirm delivered / confirm not accepted and requeue with an audit reason) is still required. Do not manually reset these rows without checking Brevo.
+- The provider's 30-minute idempotency window does not establish permanent exactly-once delivery. It is an additional duplicate guard, not a replacement for reconciliation.
+
+Verification boundary:
+- Updated source was fetched again and confirms the stable idempotency key, no automatic retry of `delivery_unknown`, separate sent-state persistence and isolated audit handling.
+- No email was sent, no provider credentials were used, and no database rows were changed by this source edit.
+- Automated tests, typecheck, and Preview failure-injection tests remain outstanding.
