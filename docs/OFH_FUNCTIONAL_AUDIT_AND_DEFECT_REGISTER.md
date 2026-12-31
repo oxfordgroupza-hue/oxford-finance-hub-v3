@@ -689,20 +689,21 @@ Required correction:
 
 ### F-032 — No tracked, reproducible Cloudflare migration execution and history mechanism identified
 **Severity:** High (database change safety and recovery)  
-**Status:** Confirmed in repository and isolated Preview database; no migration ledger table found
+**Status:** Schema fingerprint verified against isolated Preview; no migration ledger or repeatable runner exists
 
 Evidence:
 - The repository contains historical SQL files M2–M27 under `netlify/database/migrations`, plus a separate Supabase private-storage migration.
 - The root Drizzle configuration only defines schema generation output; no tracked Drizzle migration journal, Cloudflare migration runner, ordered migration manifest, checksum ledger or documented repeatable apply/rollback command was identified in the recursive feature-branch tree.
 - The project scripts expose `db:generate` but no Cloudflare database migration apply/status/verify command.
 - A read-only catalog query against the isolated Neon Preview branch `br-autumn-rain-bgtzmfh8` (`oxford_finance_hub`) returned no non-system tables with names matching migration, drizzle or journal. The M27 deployment note records a manually applied transaction to this isolated branch, but no corresponding migration ledger table was found.
+- Added `scripts/db/preview-schema-fingerprint.sql`, a read-only schema sentinel check. Executed that exact tracked file against the isolated Preview branch: all 25 checks passed, covering M2, M4, M5, M8–M27. This confirms the expected structural and selected seed sentinels are present; it does not prove the historical files ran in order, prove their checksums, or provide a migration history.
 
 Impact:
 - Future partner-organisation, branch, membership and assisted-intake schema changes cannot safely rely on generated SQL alone. Without an authoritative applied-migration ledger and repeatable runner, operators may reapply, skip or misorder schema changes.
 - Moving historical SQL files or generating new migrations into a different folder before reconciling the live database history could create drift or duplicate DDL.
 
 Required correction:
-1. Inspect the isolated Preview database's actual migration metadata and compare it with the tracked M2–M27 SQL history; do not inspect or mutate production.
+1. Retain the verified schema fingerprint as the Preview baseline evidence, then reconcile historical SQL file checksums and migration provenance before creating an explicit baseline attestation; do not inspect or mutate production.
 2. Define an ordered, checksummed Cloudflare/Neon migration manifest and a repeatable, transactional Preview-only apply/status/verify process.
 3. Preserve the historical SQL files and record any legacy naming/path transition without changing their contents.
 4. Add forward-only migration tests, schema-diff checks, duplicate-application protection and a documented backup/restore checkpoint before any new schema migration.
