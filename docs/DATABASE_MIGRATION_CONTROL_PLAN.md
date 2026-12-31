@@ -329,3 +329,21 @@ The migration is forward-only and includes fail-closed preconditions and postcon
 - [VERIFIED] Local suite: 314 tests across 46 files passed; TypeScript passed; ESLint reported zero errors and two existing generated declaration warnings; Cloudflare client and SSR build passed; `git diff --check` passed.
 
 The disposable branch contains clearly labelled M28 test fixtures. It is not connected to the Preview Worker. It has not been merged into its parent. No statement that changes schema or data was run against the shared Preview branch or Production. The migration is a reviewed draft, not an approved deployment. Do not call `complete_database_migration` with `apply_changes=true`, merge the disposable branch, or run the SQL against shared Preview/Production without explicit approval.
+## 18. Partner invitation delivery reconciliation - 2026-12-31
+
+The assisted-intake security acceptance review found a delivery-state defect in both first-organisation-admin and ordinary partner-member invitation workflows: the provider send and the database `sent` transition were inside one catch boundary. If the provider accepted the email but the subsequent database transaction failed, the catch path consumed the challenge and revoked the membership, invalidating a link that may already have reached the customer.
+
+The source correction now distinguishes:
+
+- **Confirmed failure:** explicit provider 4xx rejection or pre-send configuration/validation failure. The invitation is revoked, the one-time challenge is consumed, the pending membership is revoked, and a failure audit event is written.
+- **Unknown delivery:** network failure or provider 5xx, where acceptance cannot be established. The invitation remains `pending_delivery`, `delivery_status=unknown`, and its token is not consumed. An audit event records the uncertainty.
+- **Provider accepted, database state update failed:** the system attempts to persist `delivery_status=unknown`; it never revokes or consumes the invitation merely because the status write failed. If the database is unavailable, the original pending state and token remain intact.
+- **Customer possesses the valid one-time token:** invitation details and acceptance now permit `pending_delivery` with `queued` or `unknown` delivery status. Successful acceptance atomically records delivery as `sent`, sets `sent_at`, consumes the challenge and activates the membership. A revoked or failed invitation remains unusable.
+
+Both partner invitation flows use the same delivery-state helper. The email transport now classifies network and 5xx outcomes as unknown, while explicit 4xx responses are failed. Tests cover these classifications and the acceptable invitation-state matrix.
+
+[VERIFIED] Full local suite: 318 tests across 46 files passed. TypeScript passed. ESLint reported zero errors and the same two existing generated declaration warnings. Cloudflare client and SSR build passed. No real invitation emails were sent as part of this validation.
+
+The delivery transition is also race-safe when a customer accepts the pending invitation before the sender records the provider response: the sender recognises the already accepted/sent state instead of reporting a false delivery failure. A dedicated office reconciliation/resend interface for `delivery_status=unknown` is not yet implemented. This remains a pre-activation operational release gate; staff must not blindly resend an invitation with an unknown provider outcome.
+
+This is a source correction only. It does not activate partner organisation features or enable notification delivery in Preview or Production.

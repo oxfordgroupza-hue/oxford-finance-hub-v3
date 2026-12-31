@@ -5,12 +5,24 @@ import {
   getPartnerCapabilities,
   hasPartnerCapability,
   isPartnerOrganisationFeatureEnabled,
+  isPartnerInvitationAcceptableState,
   resolvePartnerAccess,
   type PartnerAccessInput,
   type PartnerInvitationPolicyInput,
   type PartnerMemberManagementInput,
 } from './partner-organisation-access'
 
+describe('partner invitation delivery state', () => {
+  it('accepts confirmed delivery and token-bearing pending or unknown delivery states only', () => {
+    expect(isPartnerInvitationAcceptableState('sent', 'sent')).toBe(true)
+    expect(isPartnerInvitationAcceptableState('sent', 'unknown')).toBe(false)
+    expect(isPartnerInvitationAcceptableState('pending_delivery', 'queued')).toBe(true)
+    expect(isPartnerInvitationAcceptableState('pending_delivery', 'unknown')).toBe(true)
+    expect(isPartnerInvitationAcceptableState('pending_delivery', 'failed')).toBe(false)
+    expect(isPartnerInvitationAcceptableState('revoked', 'unknown')).toBe(false)
+    expect(isPartnerInvitationAcceptableState('accepted', 'sent')).toBe(false)
+  })
+})
 describe('partner organisation feature gate', () => {
   it('requires the explicit string true and otherwise remains disabled', () => {
     expect(isPartnerOrganisationFeatureEnabled('true')).toBe(true)

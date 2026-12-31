@@ -1,8 +1,8 @@
-﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getServerEnv } from './server-runtime-env'
 import { getRequest } from '@tanstack/react-start/server'
 import { isApprovedCloudflarePreviewRequest, isApprovedCloudflareProductionRequest } from './document-storage-security'
-import { assertOxfordAuthEmailConfigured, assertOxfordAuthEmailRecipientAllowed, assertOxfordCustomerRegistrationAllowed, sendOxfordAuthEmail } from './cloudflare-auth-email'
+import { OxfordAuthEmailDeliveryError, assertOxfordAuthEmailConfigured, assertOxfordAuthEmailRecipientAllowed, assertOxfordCustomerRegistrationAllowed, sendOxfordAuthEmail } from './cloudflare-auth-email'
 
 vi.mock('./server-runtime-env', () => ({ getServerEnv: vi.fn() }))
 vi.mock('@tanstack/react-start/server', () => ({ getRequest: vi.fn() }))
@@ -184,6 +184,47 @@ describe('Oxford partner invitation email', () => {
   })
 })
 
+describe('Oxford authentication email delivery outcome', () => {
+  const validEmail = {
+    to: 'oxfordbusinessgroup@outlook.com',
+    name: 'Oxford Admin',
+    url: 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/partner-invitation?token=opaque-token',
+    purpose: 'partner_invitation' as const,
+  }
+
+  beforeEach(() => {
+    values.CONTEXT = 'cloudflare-preview'
+    values.OXFORD_EMAIL_DELIVERY_ENABLED = 'true'
+    values.BREVO_API_KEY = 'test-key'
+    values.OXFORD_NOTIFICATION_FROM_EMAIL = 'sender@example.com'
+    values.OXFORD_NOTIFICATION_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+    values.OXFORD_INITIAL_SUPER_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
+  })
+
+  it('classifies a network failure as uncertain delivery', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('connection reset')))
+    await expect(sendOxfordAuthEmail(validEmail)).rejects.toMatchObject<Partial<OxfordAuthEmailDeliveryError>>({
+      name: 'OxfordAuthEmailDeliveryError',
+      deliveryStatus: 'unknown',
+    })
+  })
+
+  it('classifies explicit client rejection as failed delivery', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
+    await expect(sendOxfordAuthEmail(validEmail)).rejects.toMatchObject<Partial<OxfordAuthEmailDeliveryError>>({
+      name: 'OxfordAuthEmailDeliveryError',
+      deliveryStatus: 'failed',
+    })
+  })
+
+  it('classifies provider server errors as uncertain delivery', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })))
+    await expect(sendOxfordAuthEmail(validEmail)).rejects.toMatchObject<Partial<OxfordAuthEmailDeliveryError>>({
+      name: 'OxfordAuthEmailDeliveryError',
+      deliveryStatus: 'unknown',
+    })
+  })
+})
 describe('Oxford customer registration gate', () => {
   it('restricts initial registration to the designated administrator mailbox', () => {
     values.OXFORD_INITIAL_SUPER_ADMIN_BOOTSTRAP_ENABLED = 'true'

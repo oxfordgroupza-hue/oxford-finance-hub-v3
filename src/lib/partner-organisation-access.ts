@@ -27,6 +27,10 @@ export type PartnerMembershipRole = (typeof partnerMembershipRoles)[number]
 
 export const partnerMembershipStatuses = ['invited', 'active', 'suspended', 'revoked'] as const
 export type PartnerMembershipStatus = (typeof partnerMembershipStatuses)[number]
+/** A pending delivery may be accepted only with its opaque one-time token; possession proves the link reached the invitee. */
+export function isPartnerInvitationAcceptableState(status: string, deliveryStatus: string): boolean {
+  return (status === 'sent' && deliveryStatus === 'sent') || (status === 'pending_delivery' && (deliveryStatus === 'queued' || deliveryStatus === 'unknown'))
+}
 
 export interface PartnerBranchGrant {
   membershipId: string

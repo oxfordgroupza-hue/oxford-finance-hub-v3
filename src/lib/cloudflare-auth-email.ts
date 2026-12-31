@@ -1,4 +1,4 @@
-﻿import { getServerEnv } from './server-runtime-env'
+import { getServerEnv } from './server-runtime-env'
 import { getRequest } from '@tanstack/react-start/server'
 import { isApprovedCloudflarePreviewRequest, isApprovedCloudflareProductionRequest } from './document-storage-security'
 
@@ -81,6 +81,12 @@ export function assertOxfordAuthEmailRecipientAllowed(recipient: string) {
   }
 }
 
+export class OxfordAuthEmailDeliveryError extends Error {
+  constructor(message: string, readonly deliveryStatus: 'failed' | 'unknown') {
+    super(message)
+    this.name = 'OxfordAuthEmailDeliveryError'
+  }
+}
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character)
 }
@@ -139,15 +145,25 @@ export async function sendOxfordAuthEmail(input: {
         ? 'Oxford Business Group has invited you to join a partner organisation on Oxford Finance Hub. If you already have an Oxford account, sign in with that account before accepting. If this is your first Oxford account, you will be asked to create a password. This invitation expires after 72 hours and can only be used once.'
         : 'Please verify this email address to activate your Oxford Finance Hub customer account.'
   const htmlContent = `<!doctype html><html><body style="margin:0;background:#101010;color:#f4f1e9;font-family:Arial,sans-serif"><div style="max-width:600px;margin:32px auto;padding:32px;background:#181818;border:1px solid #8c713d"><p style="color:#d7b96f;letter-spacing:2px;font-size:12px">OXFORD FINANCE HUB</p><h1 style="font-size:25px">${heading}</h1><p>Hello ${escapeHtml(input.name)},</p><p style="line-height:1.6;color:#d0cec8">${message}</p><p style="margin:30px 0"><a href="${escapeHtml(target.toString())}" style="background:#c7a45a;color:#111;padding:14px 22px;text-decoration:none;font-weight:bold">${action}</a></p><p style="font-size:12px;color:#aaa">This link is single-use and expires shortly. If the button does not work, copy this address into your browser:<br>${escapeHtml(target.toString())}</p><p style="font-size:12px;color:#888">Oxford Business Group</p></div></body></html>`
-  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': config.apiKey, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: config.sender, name: config.senderName },
-      to: [{ email: input.to, name: input.name }],
-      subject,
-      htmlContent,
-    }),
-  })
-  if (!response.ok) throw new Error(`Oxford account email could not be sent (provider status ${response.status}).`)
+  let response: Response
+  try {
+    response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': config.apiKey, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: { email: config.sender, name: config.senderName },
+        to: [{ email: input.to, name: input.name }],
+        subject,
+        htmlContent,
+      }),
+    })
+  } catch {
+    throw new OxfordAuthEmailDeliveryError('Oxford account email delivery could not be confirmed by the provider.', 'unknown')
+  }
+  if (!response.ok) {
+    throw new OxfordAuthEmailDeliveryError(
+      `Oxford account email could not be sent (provider status ${response.status}).`,
+      response.status >= 500 ? 'unknown' : 'failed',
+    )
+  }
 }

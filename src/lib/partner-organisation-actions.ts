@@ -26,9 +26,11 @@ import {
   canPartnerInviteMember,
   getPartnerCapabilities,
   isPartnerOrganisationFeatureEnabled,
+  isPartnerInvitationAcceptableState,
 } from './partner-organisation-access'
 import { createOpaqueToken, hashOpaqueToken, hashPassword } from './cloudflare-auth-crypto'
 import {
+  OxfordAuthEmailDeliveryError,
   assertOxfordAuthEmailConfigured,
   assertOxfordAuthEmailRecipientAllowed,
   sendOxfordAuthEmail,
@@ -67,6 +69,141 @@ function verifySameOrigin(request: Request) {
   }
 }
 
+type PartnerInvitationDeliveryInput = {
+  invitationId: string
+  membershipId: string
+  invitedUserId: string
+  organisationId: string
+  actorUserId: string
+  role: string
+  token: string
+  email: string
+  name: string
+  url: string
+  auditResource: 'partner_organisation' | 'partner_membership'
+  auditResourceId: string
+  sentEvent: string
+  failedEvent: string
+  unknownEvent: string
+}
+
+async function recordPartnerInvitationDeliveryOutcome(
+  input: PartnerInvitationDeliveryInput,
+  outcome: 'sent' | 'failed' | 'unknown',
+) {
+  const now = new Date()
+  await db.transaction(async (tx) => {
+    if (outcome === 'sent') {
+      const [sent] = await tx.update(partnerInvitations).set({
+        status: 'sent',
+        deliveryStatus: 'sent',
+        sentAt: now,
+        updatedAt: now,
+      }).where(and(
+        eq(partnerInvitations.id, input.invitationId),
+        eq(partnerInvitations.status, 'pending_delivery'),
+      )).returning({ id: partnerInvitations.id })
+      if (!sent) {
+        const [current] = await tx.select({
+          status: partnerInvitations.status,
+          deliveryStatus: partnerInvitations.deliveryStatus,
+        }).from(partnerInvitations)
+          .where(eq(partnerInvitations.id, input.invitationId))
+          .limit(1)
+          .for('update')
+        if (current?.deliveryStatus === 'sent' && (current.status === 'sent' || current.status === 'accepted')) return
+        throw new Error('The invitation changed before its delivery status could be recorded.')
+      }
+      await tx.insert(auditEvents).values({
+        actorUserId: input.actorUserId,
+        event: input.sentEvent,
+        resource: input.auditResource,
+        resourceId: input.auditResourceId,
+        details: { invitationId: input.invitationId, organisationId: input.organisationId, invitedUserId: input.invitedUserId, role: input.role },
+      })
+      return
+    }
+
+    if (outcome === 'unknown') {
+      const [pending] = await tx.update(partnerInvitations).set({
+        deliveryStatus: 'unknown',
+        updatedAt: now,
+      }).where(and(
+        eq(partnerInvitations.id, input.invitationId),
+        eq(partnerInvitations.status, 'pending_delivery'),
+      )).returning({ id: partnerInvitations.id })
+      if (!pending) return
+      await tx.insert(auditEvents).values({
+        actorUserId: input.actorUserId,
+        event: input.unknownEvent,
+        resource: input.auditResource,
+        resourceId: input.auditResourceId,
+        details: { invitationId: input.invitationId, organisationId: input.organisationId, invitedUserId: input.invitedUserId, role: input.role },
+      })
+      return
+    }
+
+    const [revoked] = await tx.update(partnerInvitations).set({
+      status: 'revoked',
+      deliveryStatus: 'failed',
+      revokedAt: now,
+      revokedBy: input.actorUserId,
+      updatedAt: now,
+    }).where(and(
+      eq(partnerInvitations.id, input.invitationId),
+      eq(partnerInvitations.status, 'pending_delivery'),
+    )).returning({ id: partnerInvitations.id })
+    if (!revoked) return
+    await tx.update(authChallenges).set({ consumedAt: now }).where(and(
+      eq(authChallenges.userId, input.invitedUserId),
+      eq(authChallenges.purpose, 'account_invitation'),
+      eq(authChallenges.tokenHash, await hashOpaqueToken(input.token)),
+      isNull(authChallenges.consumedAt),
+    ))
+    await tx.update(partnerMemberships).set({
+      status: 'revoked',
+      revokedAt: now,
+      revokedBy: input.actorUserId,
+      revocationReason: 'Invitation email delivery failed.',
+      version: 2,
+      updatedAt: now,
+    }).where(and(
+      eq(partnerMemberships.id, input.membershipId),
+      eq(partnerMemberships.status, 'invited'),
+    ))
+    await tx.insert(auditEvents).values({
+      actorUserId: input.actorUserId,
+      event: input.failedEvent,
+      resource: input.auditResource,
+      resourceId: input.auditResourceId,
+      details: { invitationId: input.invitationId, organisationId: input.organisationId, invitedUserId: input.invitedUserId, role: input.role },
+    })
+  })
+}
+
+async function deliverPartnerInvitation(input: PartnerInvitationDeliveryInput) {
+  try {
+    await sendOxfordAuthEmail({ to: input.email, name: input.name, url: input.url, purpose: 'partner_invitation' })
+  } catch (error) {
+    const outcome = error instanceof OxfordAuthEmailDeliveryError ? error.deliveryStatus : 'failed'
+    await recordPartnerInvitationDeliveryOutcome(input, outcome)
+    if (outcome === 'unknown') {
+      throw new Error('The email provider could not confirm delivery. The invitation remains pending and its link may still be valid; reconcile its delivery before issuing a replacement.', { cause: error })
+    }
+    throw error
+  }
+
+  try {
+    await recordPartnerInvitationDeliveryOutcome(input, 'sent')
+  } catch {
+    try {
+      await recordPartnerInvitationDeliveryOutcome(input, 'unknown')
+    } catch {
+      // Keep the original pending invitation and challenge intact if the database is unavailable.
+    }
+    throw new Error('The email provider accepted the invitation, but the delivery status could not be saved. The invitation link remains valid if delivered; reconcile before issuing a replacement.')
+  }
+}
 export const getPartnerOrganisationDirectory = createServerFn({ method: 'GET' }).handler(async () => {
   assertPartnerOrganisationFeatureEnabled()
   const session = await officePermission('partners.view')
@@ -500,70 +637,23 @@ export const invitePartnerOrganisationAdmin = createServerFn({ method: 'POST' })
 
     const invitationUrl = new URL('/partner-invitation', request.url)
     invitationUrl.searchParams.set('token', token)
-    try {
-      await sendOxfordAuthEmail({
-        to: email,
-        name: data.fullName.trim(),
-        url: invitationUrl.toString(),
-        purpose: 'partner_invitation',
-      })
-      await db.transaction(async (tx) => {
-        const [sent] = await tx.update(partnerInvitations).set({
-          status: 'sent',
-          deliveryStatus: 'sent',
-          sentAt: new Date(),
-          updatedAt: new Date(),
-        }).where(and(
-          eq(partnerInvitations.id, invite.invitationId),
-          eq(partnerInvitations.status, 'pending_delivery'),
-        )).returning({ id: partnerInvitations.id })
-        if (!sent) throw new Error('The invitation could not be marked as sent. It has been revoked for safety.')
-        await tx.insert(auditEvents).values({
-          actorUserId: actor.user.id,
-          event: 'partner.organisation_admin_invitation_sent',
-          resource: 'partner_organisation',
-          resourceId: data.organisationId,
-          details: { invitationId: invite.invitationId, invitedUserId: invite.invitedUserId },
-        })
-      })
-    } catch (error) {
-      const failedAt = new Date()
-      await db.transaction(async (tx) => {
-        await tx.update(authChallenges).set({ consumedAt: failedAt }).where(and(
-          eq(authChallenges.userId, invite.invitedUserId),
-          eq(authChallenges.purpose, 'account_invitation'),
-          eq(authChallenges.tokenHash, await hashOpaqueToken(token)),
-          isNull(authChallenges.consumedAt),
-        ))
-        await tx.update(partnerInvitations).set({
-          status: 'revoked',
-          deliveryStatus: 'failed',
-          revokedAt: failedAt,
-          revokedBy: actor.user.id,
-          updatedAt: failedAt,
-        }).where(eq(partnerInvitations.id, invite.invitationId))
-        await tx.update(partnerMemberships).set({
-          status: 'revoked',
-          revokedAt: failedAt,
-          revokedBy: actor.user.id,
-          revocationReason: 'Invitation email delivery failed.',
-          version: 2,
-          updatedAt: failedAt,
-        }).where(and(
-          eq(partnerMemberships.id, invite.membershipId),
-          eq(partnerMemberships.status, 'invited'),
-        ))
-        await tx.insert(auditEvents).values({
-          actorUserId: actor.user.id,
-          event: 'partner.organisation_admin_invitation_delivery_failed',
-          resource: 'partner_organisation',
-          resourceId: data.organisationId,
-          details: { invitationId: invite.invitationId, invitedUserId: invite.invitedUserId },
-        })
-      })
-      throw error
-    }
-
+    await deliverPartnerInvitation({
+      invitationId: invite.invitationId,
+      membershipId: invite.membershipId,
+      invitedUserId: invite.invitedUserId,
+      organisationId: data.organisationId,
+      actorUserId: actor.user.id,
+      role: 'organisation_admin',
+      token,
+      email,
+      name: data.fullName.trim(),
+      url: invitationUrl.toString(),
+      auditResource: 'partner_organisation',
+      auditResourceId: data.organisationId,
+      sentEvent: 'partner.organisation_admin_invitation_sent',
+      failedEvent: 'partner.organisation_admin_invitation_delivery_failed',
+      unknownEvent: 'partner.organisation_admin_invitation_delivery_unknown',
+    })
     return {
       success: true as const,
       invitation: { id: invite.invitationId, email, expiresAt: expiresAt.toISOString() },
@@ -867,70 +957,23 @@ export const invitePartnerOrganisationMember = createServerFn({ method: 'POST' }
 
     const invitationUrl = new URL('/partner-invitation', request.url)
     invitationUrl.searchParams.set('token', token)
-    try {
-      await sendOxfordAuthEmail({
-        to: email,
-        name: data.fullName.trim(),
-        url: invitationUrl.toString(),
-        purpose: 'partner_invitation',
-      })
-      await db.transaction(async (tx) => {
-        const [sent] = await tx.update(partnerInvitations).set({
-          status: 'sent',
-          deliveryStatus: 'sent',
-          sentAt: new Date(),
-          updatedAt: new Date(),
-        }).where(and(
-          eq(partnerInvitations.id, invitationId),
-          eq(partnerInvitations.status, 'pending_delivery'),
-        )).returning({ id: partnerInvitations.id })
-        if (!sent) throw new Error('The invitation could not be marked as sent. It has been revoked for safety.')
-        await tx.insert(auditEvents).values({
-          actorUserId: session.user.id,
-          event: 'partner.member_invitation_sent',
-          resource: 'partner_membership',
-          resourceId: invitedMembershipId,
-          details: { invitationId, organisationId: membership.organisationId, invitedUserId, role: data.role },
-        })
-      })
-    } catch (error) {
-      const failedAt = new Date()
-      await db.transaction(async (tx) => {
-        await tx.update(authChallenges).set({ consumedAt: failedAt }).where(and(
-          eq(authChallenges.userId, invitedUserId),
-          eq(authChallenges.purpose, 'account_invitation'),
-          eq(authChallenges.tokenHash, await hashOpaqueToken(token)),
-          isNull(authChallenges.consumedAt),
-        ))
-        await tx.update(partnerInvitations).set({
-          status: 'revoked',
-          deliveryStatus: 'failed',
-          revokedAt: failedAt,
-          revokedBy: session.user.id,
-          updatedAt: failedAt,
-        }).where(eq(partnerInvitations.id, invitationId))
-        await tx.update(partnerMemberships).set({
-          status: 'revoked',
-          revokedAt: failedAt,
-          revokedBy: session.user.id,
-          revocationReason: 'Invitation email delivery failed.',
-          version: 2,
-          updatedAt: failedAt,
-        }).where(and(
-          eq(partnerMemberships.id, invitedMembershipId),
-          eq(partnerMemberships.status, 'invited'),
-        ))
-        await tx.insert(auditEvents).values({
-          actorUserId: session.user.id,
-          event: 'partner.member_invitation_delivery_failed',
-          resource: 'partner_membership',
-          resourceId: invitationId,
-          details: { invitedUserId, organisationId: membership.organisationId, role: data.role },
-        })
-      })
-      throw error
-    }
-
+    await deliverPartnerInvitation({
+      invitationId,
+      membershipId: invitedMembershipId,
+      invitedUserId,
+      organisationId: membership.organisationId,
+      actorUserId: session.user.id,
+      role: data.role,
+      token,
+      email,
+      name: data.fullName.trim(),
+      url: invitationUrl.toString(),
+      auditResource: 'partner_membership',
+      auditResourceId: invitedMembershipId,
+      sentEvent: 'partner.member_invitation_sent',
+      failedEvent: 'partner.member_invitation_delivery_failed',
+      unknownEvent: 'partner.member_invitation_delivery_unknown',
+    })
     return { success: true as const, invitationId, email, role: data.role, expiresAt: expiresAt.toISOString() }
   })
 
@@ -1229,6 +1272,7 @@ export const getPartnerInvitationPreview = createServerFn({ method: 'GET' })
       invitationId: partnerInvitations.id,
       invitationRole: partnerInvitations.invitedRole,
       invitationStatus: partnerInvitations.status,
+      invitationDeliveryStatus: partnerInvitations.deliveryStatus,
       invitationExpiresAt: partnerInvitations.expiresAt,
       membershipUserId: partnerMemberships.userId,
       membershipRole: partnerMemberships.role,
@@ -1258,7 +1302,7 @@ export const getPartnerInvitationPreview = createServerFn({ method: 'GET' })
         gt(authChallenges.expiresAt, now),
       )).limit(1)
 
-    if (!invitation || invitation.invitationStatus !== 'sent' ||
+    if (!invitation || !isPartnerInvitationAcceptableState(invitation.invitationStatus, invitation.invitationDeliveryStatus) ||
         invitation.invitationExpiresAt <= now ||
         invitation.organisationStatus !== 'approved' ||
         invitation.membershipStatus !== 'invited' ||
@@ -1305,6 +1349,7 @@ export const acceptPartnerOrganisationInvitation = createServerFn({ method: 'POS
       userId: authChallenges.userId,
       invitationId: partnerInvitations.id,
       invitationStatus: partnerInvitations.status,
+      invitationDeliveryStatus: partnerInvitations.deliveryStatus,
       invitationRole: partnerInvitations.invitedRole,
       invitationExpiresAt: partnerInvitations.expiresAt,
       membershipId: partnerMemberships.id,
@@ -1334,7 +1379,7 @@ export const acceptPartnerOrganisationInvitation = createServerFn({ method: 'POS
         gt(authChallenges.expiresAt, now),
       )).limit(1)
 
-    if (!challenge || challenge.invitationStatus !== 'sent' || challenge.invitationExpiresAt <= now ||
+    if (!challenge || !isPartnerInvitationAcceptableState(challenge.invitationStatus, challenge.invitationDeliveryStatus) || challenge.invitationExpiresAt <= now ||
         challenge.organisationStatus !== 'approved' || challenge.membershipStatus !== 'invited' ||
         challenge.invitationRole !== challenge.membershipRole) {
       throw new Error('This partner invitation is invalid, expired or no longer active.')
@@ -1369,6 +1414,8 @@ export const acceptPartnerOrganisationInvitation = createServerFn({ method: 'POS
         invitedRole: partnerInvitations.invitedRole,
         authChallengeId: partnerInvitations.authChallengeId,
         status: partnerInvitations.status,
+        deliveryStatus: partnerInvitations.deliveryStatus,
+        sentAt: partnerInvitations.sentAt,
         expiresAt: partnerInvitations.expiresAt,
       }).from(partnerInvitations)
         .where(eq(partnerInvitations.id, challenge.invitationId))
@@ -1404,7 +1451,7 @@ export const acceptPartnerOrganisationInvitation = createServerFn({ method: 'POS
         .for('update')
 
       if (!currentOrganisation || currentOrganisation.status !== 'approved' ||
-          !currentInvitation || currentInvitation.status !== 'sent' ||
+          !currentInvitation || !isPartnerInvitationAcceptableState(currentInvitation.status, currentInvitation.deliveryStatus) ||
           currentInvitation.organisationId !== challenge.organisationId ||
           currentInvitation.membershipId !== challenge.membershipId ||
           currentInvitation.invitedUserId !== challenge.userId ||
@@ -1475,11 +1522,13 @@ export const acceptPartnerOrganisationInvitation = createServerFn({ method: 'POS
 
       const [accepted] = await tx.update(partnerInvitations).set({
         status: 'accepted',
+        deliveryStatus: 'sent',
+        sentAt: currentInvitation.sentAt ?? now,
         acceptedAt: now,
         updatedAt: now,
       }).where(and(
         eq(partnerInvitations.id, challenge.invitationId),
-        eq(partnerInvitations.status, 'sent'),
+        inArray(partnerInvitations.status, ['sent', 'pending_delivery']),
       )).returning({ id: partnerInvitations.id })
       if (!accepted) throw new Error('This invitation changed while you were accepting it.')
 
