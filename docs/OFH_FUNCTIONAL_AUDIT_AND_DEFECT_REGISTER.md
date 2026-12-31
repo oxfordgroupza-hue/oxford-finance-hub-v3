@@ -360,12 +360,12 @@ Required correction:
 
 ### F-017 — Automated repository validation cannot yet complete on the available GitHub runner
 **Severity:** High (release assurance)  
-**Status:** Push/PR triggers implemented; first push run failed before runner startup
+**Status:** Push/PR triggers implemented; repeated push runs fail before runner startup
 
 Evidence:
 - `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
 - The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
-- The first push-triggered run (ID `52892897973`, commit `7e91f1b`) failed before any job step started. GitHub reported `runner_id: 0`, an empty step list and no downloadable job log, consistent with runner allocation/startup failure rather than a test result.
+- Push-triggered run `52892897973` (commit `7e91f1b`) and run `52895497240` (commit `2de67e2`) both failed before any job step started. GitHub reported `runner_id: 0`, an empty step list and no downloadable job log for both, consistent with runner allocation/startup failure rather than a test result.
 
 Impact:
 - Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
