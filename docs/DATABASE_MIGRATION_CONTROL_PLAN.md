@@ -30,6 +30,8 @@ The tracked read-only query `scripts/db/preview-schema-fingerprint.sql` was exec
 
 A read-only search of the non-system database tables found no table whose name indicates a migration journal, migration ledger or Drizzle history. The repository also has no tracked Drizzle journal or Cloudflare migration runner. The historical M2–M27 SQL files are still present under `netlify/database/migrations`; the folder is historical source lineage, not an instruction to use Netlify.
 
+An aggregate-only Preview query found zero rows in `partner_registrations`, `referrals`, `partner_commercial_terms`, `settlement_records`, `settlement_adjustments`, and partner-linked `application_intakes`. It also found no partner registration linked to a user and no duplicate registration-user mappings. These are facts about this isolated Preview branch only; they do not describe production. The Preview branch therefore cannot validate a historical partner-data backfill with representative live records.
+
 ### What this proves — and what it does not
 
 The fingerprint proves the expected sentinels exist in the isolated Preview schema at the time of inspection. It does **not** prove:
