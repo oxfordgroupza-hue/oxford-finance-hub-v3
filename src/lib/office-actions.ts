@@ -21,7 +21,7 @@ import {
   userPermissionOverrides,
 } from '../../db/schema'
 import { getAuthorizationSnapshot } from './auth'
-import { applicationStatuses, canTransitionApplicationStatus } from './domain'
+import { applicationStatuses, canTransitionApplicationStatus, resolveProviderDecision } from './domain'
 import { decryptApplicantData } from './pii-crypto.server'
 import type { PermissionKey } from './access-control'
 
@@ -307,11 +307,11 @@ export const updateApplicationStatus = createServerFn({ method: 'POST' })
           )).limit(1)
         if (!activeAssignment) throw new Error('You can only update applications currently assigned to you.')
       }
-      // A funder's recorded outcome is durable application history. Moving the
-      // application to a later operational status must never erase it.
-      const providerDecision = data.status === 'Provider decision received'
-        ? data.providerDecision ?? application.providerDecision ?? null
-        : application.providerDecision ?? null
+      const providerDecision = resolveProviderDecision(
+        data.status,
+        data.providerDecision,
+        application.providerDecision,
+      )
       const [updated] = await tx.update(financeApplications).set({
         status: data.status,
         providerDecision,
