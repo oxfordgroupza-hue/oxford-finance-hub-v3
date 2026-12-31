@@ -746,6 +746,7 @@ Migration-source inventory: `docs/LEGACY_SQL_MIGRATION_INVENTORY.md` records all
 
 Evidence:
 - `package.json` exposes `db:seed:access` as `pnpm dlx tsx scripts/seed-access-control.ts`.
+- The command uses `pnpm dlx tsx` without a pinned package version or a project-local `tsx` dependency, so the executable is fetched outside the committed lockfile and is not reproducible across runs.
 - `scripts/seed-access-control.ts` statically imports `db` from `../db/index`.
 - `db/index.ts` instantiates Drizzle with `drizzle-orm/netlify-db`.
 - The Cloudflare Vite plugin boundary redirects database imports only during Vite module resolution. The direct `tsx` seed command does not run through Vite and therefore bypasses that boundary.
