@@ -335,44 +335,45 @@ Required correction:
 - Run the full test suite and Cloudflare build after removal. Do not alter production configuration as part of this source change.
 
 
-### F-016 — Default development, build and migration configuration still selects Netlify
-**Severity:** Critical (release architecture / reproducibility)  
-**Status:** Confirmed in source; default-command execution not yet reproduced
+### F-016 — Legacy database adapter, dependencies and migration output remain in the repository
+**Severity:** High (release architecture / reproducibility)  
+**Status:** Partially corrected: default application commands now select Cloudflare; legacy adapter and migration configuration remain
 
 Evidence:
-- `package.json` maps `dev` to plain `vite dev` and `build` to plain `vite build`, without selecting the Cloudflare configuration.
-- Root `vite.config.ts` imports and registers `@netlify/vite-plugin-tanstack-start` and contains Netlify-specific runtime/build assumptions.
-- A separate `vite.cloudflare.config.ts` exists and registers `@cloudflare/vite-plugin`.
-- `drizzle.config.ts` writes generated migrations to `./netlify/database/migrations`.
-- `package.json` still declares Netlify Database and Identity dependencies and the Netlify Vite plugin.
+- `package.json` now routes `dev` and `build` explicitly through `vite.cloudflare.config.ts`; `preview` now uses `wrangler dev`.
+- Root `vite.config.ts` now re-exports the Cloudflare configuration, so ordinary Vite commands no longer select the Netlify Vite plugin.
+- `vite.cloudflare.config.ts` registers `@cloudflare/vite-plugin` and the database resolution boundary.
+- `drizzle.config.ts` still writes generated migrations to `./netlify/database/migrations`.
+- `db/index.ts` still imports `drizzle-orm/netlify-db`; Cloudflare server imports are intended to be redirected to `db/cloudflare.ts` by the Vite boundary.
+- `package.json` and `pnpm-lock.yaml` still contain legacy Netlify Database, Identity and Vite-plugin dependencies; dependency/import inventory and safe removal remain outstanding.
 
 Impact:
-- Ordinary development/build commands and migration generation remain coupled to the prohibited platform. A successful Cloudflare-specific build does not establish that the repository's default commands are Cloudflare-native.
-- Migration files currently stored under the Netlify-named directory may be historical source-of-truth artefacts. Moving or regenerating them without checking applied migration history could break database lineage.
+- Default development/build/preview commands now select Cloudflare, but the legacy adapter remains in source and dependency metadata, and migration generation still targets a legacy-named directory.
+- Migration files currently stored under the legacy-named directory may be historical source-of-truth artefacts. Moving or regenerating them without checking applied migration history could break database lineage.
 
 Required correction:
-- Make the default `dev`, `build`, and preview commands use the Cloudflare Vite configuration; retain explicit Cloudflare commands only if they add a distinct documented purpose.
-- Inventory all imports and runtime uses of Netlify packages before removing dependencies; remove dead packages and lockfile entries after confirming no supported code path needs them.
+- Complete a repository-wide import/runtime inventory, remove all active Netlify adapter references and dead packages, and regenerate the lockfile using the project's pinned pnpm version.
+- Establish a Cloudflare-native migration output and execution path only after confirming the live database's applied migration history; preserve the historical M2–M27 SQL files unchanged.
 - Select a platform-neutral or Cloudflare-appropriate migration directory only after comparing the full migration history with the live/preview database migration ledger. Preserve immutable migration contents and identifiers.
 - Add a static CI guard that rejects active Netlify build plugins, runtime imports, deployment configuration and package dependencies, with a narrow allowlist for historical migration evidence and documentation.
 - Verify clean install, default dev/build, Cloudflare preview build, typecheck, lint and tests on the isolated branch. No production migration or deployment is authorised by this finding.
 
-### F-017 — Automated repository validation is disabled for normal pushes and pull requests
+### F-017 — Automated repository validation cannot yet complete on the available GitHub runner
 **Severity:** High (release assurance)  
-**Status:** Confirmed in workflow configuration; current account billing restriction not independently verified
+**Status:** Push/PR triggers implemented; first push run failed before runner startup
 
 Evidence:
-- `.github/workflows/validate.yml` declares only `workflow_dispatch`; it has no `push` or `pull_request` trigger.
-- The workflow comments identify Netlify Deploy Previews as the authoritative CI signal and say GitHub-hosted runners were blocked by an account billing/spending restriction.
-- The workflow runs `pnpm build`, which currently selects the Netlify-root `vite.config.ts`, rather than the Cloudflare-specific build.
+- `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
+- The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
+- The first push-triggered run (ID `52892897973`, commit `7e91f1b`) failed before any job step started. GitHub reported `runner_id: 0`, an empty step list and no downloadable job log, consistent with runner allocation/startup failure rather than a test result.
 
 Impact:
-- Ordinary branch pushes and pull requests do not automatically execute this validation workflow. A manually started run can validate the wrong platform build. This leaves changes without a dependable, platform-aligned automated acceptance signal.
+- Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
 
 Required correction:
-- Establish an available automated validation path that runs on pull requests and pushes to the feature/release branches, without Netlify.
-- Make the validation workflow explicitly run the Cloudflare build, typecheck, lint and tests; include the static no-Netlify guard.
-- Confirm GitHub Actions runner availability before relying on the workflow. If unavailable, document and configure a genuinely available alternative CI runner/provider that is not Netlify; do not mark checks as passing without an actual run.
+- Restore GitHub Actions runner availability or configure a genuinely available alternative CI runner/provider that is not Netlify.
+- Add a static guard that prevents active Netlify runtime imports/configuration from returning.
+- Do not mark checks as passing without a completed run.
 - Require successful automated checks and Cloudflare Preview acceptance before production release.
 
 
@@ -637,9 +638,9 @@ Release gate:
 - No new organisation-level payout or commercial-terms processing until the payee model, permissions, reconciliation and audit trail have been tested against isolated representative data.
 
 
-### F-030 — Default database entry point and build configuration remain Netlify-bound; Cloudflare runtime relies on a Vite resolution boundary
+### F-030 — Legacy database entry point remains adapter-bound; Cloudflare runtime relies on a Vite resolution boundary
 **Severity:** High (build reproducibility and database-adapter isolation)  
-**Status:** Confirmed configuration debt; Cloudflare-specific alias path identified and requires build-artifact verification
+**Status:** Default build selection corrected; Cloudflare database bundle still requires build-artifact verification
 
 Evidence:
 - `db/index.ts` imports `drizzle-orm/netlify-db` and exports a database client created with the Netlify Database adapter.
@@ -647,12 +648,12 @@ Evidence:
 - `src/lib/auth.ts` dynamically imports `../../db/index` for authentication operations.
 - Unlike the root Vite configuration, `vite.cloudflare.config.ts` defines a pre-resolution plugin named `cloudflare-database-runtime-boundary`. For server-side imports of `../../db` and `../../db/index`, it redirects resolution to `db/cloudflare.ts`; for client-side imports it redirects to `src/lib/db-client-stub.ts`.
 - Therefore, the inspected Cloudflare-specific build has an explicit mechanism intended to prevent the legacy Netlify adapter from entering its runtime graph. The prior claim that Cloudflare authentication necessarily uses the Netlify adapter was too strong and is corrected here.
-- The default `dev` and `build` scripts still invoke the root `vite.config.ts`, which imports the Netlify Vite plugin. The Cloudflare build remains a separate `cf:build` script.
+- The default `dev` and `build` scripts now explicitly invoke `vite.cloudflare.config.ts`; root `vite.config.ts` re-exports that same Cloudflare configuration. The Netlify Vite plugin is no longer imported by the default build path.
 - Drizzle's root configuration still directs generated migrations to `./netlify/database/migrations`.
 
 Impact:
-- The Cloudflare-specific configuration may route imports correctly, but this has not yet been proven by a successful build and inspection of the generated Worker bundle.
-- The default project commands still select the legacy Netlify configuration, creating a risk that developers or automation validate the wrong runtime.
+- The Cloudflare configuration may route imports correctly, but this has not yet been proven by a successful build and inspection of the generated Worker bundle.
+- The legacy database adapter remains present in `db/index.ts` and dependency metadata; static and bundle-level guards are still required.
 - The current Vite plugin boundary is a critical compatibility mechanism: changing import paths or plugin order without tests could bypass it.
 - Migration generation remains coupled to a legacy-named directory, making future schema work prone to placing new migrations in the wrong location.
 
