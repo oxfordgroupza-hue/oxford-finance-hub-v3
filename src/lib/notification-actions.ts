@@ -8,6 +8,7 @@ import { getAuthorizationSnapshot } from './auth'
 import { decryptApplicantData } from './pii-crypto.server'
 import { isNotificationRetryEligible } from './notification-retry-policy'
 import { isNotificationDeliveryEnabled } from './notification-delivery-security'
+import { z } from 'zod'
 
 type AuthenticatedOfficeSession = Extract<Awaited<ReturnType<typeof getAuthorizationSnapshot>>, { authenticated: true; provisioned: true }>
 
@@ -180,6 +181,62 @@ function emailContent(template: string, payload: Record<string, unknown>) {
   }
   throw new Error('This notification template is not supported.')
 }
+
+const notificationReconciliationInput = z.object({
+  notificationId: z.string().uuid(),
+  outcome: z.enum(['confirmed_delivered', 'confirmed_not_accepted']),
+  providerReference: z.string().trim().min(3).max(160),
+  reason: z.string().trim().min(15).max(1000),
+})
+
+/**
+ * Resolve an ambiguous provider outcome only after an operator has checked Brevo.
+ * The evidence/reference and reason are retained in the immutable audit log.
+ * The row is conditionally updated so two operators cannot reconcile it twice.
+ */
+export const reconcileNotificationDelivery = createServerFn({ method: 'POST' })
+  .validator((input: unknown) => notificationReconciliationInput.parse(input))
+  .handler(async ({ data }) => {
+    const session = requireOfficeNotificationPermission(await getAuthorizationSnapshot(), 'notifications.manage')
+    return db.transaction(async (tx) => {
+      const [updated] = await tx.update(notifications).set({
+        status: data.outcome === 'confirmed_delivered' ? 'sent' : 'queued',
+        sentAt: data.outcome === 'confirmed_delivered' ? new Date() : null,
+        lastError: data.outcome === 'confirmed_delivered'
+          ? null
+          : 'Operator confirmed non-acceptance with the provider. Requeued after reconciliation.',
+        updatedAt: new Date(),
+      }).where(and(
+        eq(notifications.id, data.notificationId),
+        eq(notifications.channel, 'email'),
+        eq(notifications.status, 'delivery_unknown'),
+        ...(data.outcome === 'confirmed_not_accepted'
+          ? [lt(notifications.attempts, 5)]
+          : []),
+      )).returning({ id: notifications.id, attempts: notifications.attempts, template: notifications.template })
+
+      if (!updated) {
+        throw new Error('This notification is no longer awaiting reconciliation, or it has reached the automatic attempt limit. Refresh the queue and review its current state.')
+      }
+
+      await tx.insert(auditEvents).values({
+        actorUserId: session.user.id,
+        event: data.outcome === 'confirmed_delivered'
+          ? 'notification.delivery_confirmed'
+          : 'notification.delivery_requeued_after_reconciliation',
+        resource: 'notification',
+        resourceId: updated.id,
+        details: {
+          outcome: data.outcome,
+          providerReference: data.providerReference,
+          reason: data.reason,
+          template: updated.template,
+          attempts: updated.attempts,
+        },
+      })
+      return { success: true, status: data.outcome === 'confirmed_delivered' ? 'sent' : 'queued' }
+    })
+  })
 
 export const processNotificationQueue = createServerFn({ method: 'POST' }).handler(async () => {
   const session = requireOfficeNotificationPermission(await getAuthorizationSnapshot(), 'notifications.manage')
