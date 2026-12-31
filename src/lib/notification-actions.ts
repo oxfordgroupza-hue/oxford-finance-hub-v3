@@ -121,7 +121,8 @@ function emailContent(template: string, payload: Record<string, unknown>) {
       message,
     }
   }
-  if (template === 'office_applicant_invitation') {
+  if (template === 'office_applicant_invitation' || template === 'partner_assisted_application_invitation') {
+    const partnerAssisted = template === 'partner_assisted_application_invitation'
     const envelope = typeof payload.invitationEnvelope === 'string' ? payload.invitationEnvelope : ''
     const rawUrl = (() => {
       try {
@@ -141,12 +142,22 @@ function emailContent(template: string, payload: Record<string, unknown>) {
     if (!actionUrl || !expiresAt || !Number.isFinite(expiresAt.getTime())) throw new Error('The applicant invitation details are invalid or expired.')
     const applicantName = notificationApplicantPii(payload).applicantName.replace(/[\r\n\t]/g, ' ').slice(0, 120)
     const asset = assetDescription || 'your selected finance asset'
-    const partnerLine = partnerBusinessName ? ' Your referring merchant partner is ' + partnerBusinessName + '.' : ''
+    const partnerBranchName = typeof payload.partnerBranchName === 'string'
+      ? payload.partnerBranchName.replace(/[\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+      : ''
+    const partnerLine = partnerAssisted
+      ? ' An approved partner representative from ' + (partnerBusinessName || 'your partner organisation') +
+        (partnerBranchName ? ' (' + partnerBranchName + ')' : '') + ' is assisting with the starter information.'
+      : partnerBusinessName ? ' Your referring merchant partner is ' + partnerBusinessName + '.' : ''
+    const initiatorLine = partnerAssisted
+      ? 'An approved partner representative has prepared an application starter for '
+      : 'An Office representative has prepared an application intake for '
     const expiry = expiresAt.toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg', dateStyle: 'medium', timeStyle: 'short' })
     return {
       subject: 'Oxford Finance Hub | Complete your application | ' + reference,
-      heading: applicantName ? 'Hello ' + applicantName + ', Oxford has started your application' : 'Oxford has started your application',
-      message: 'An Office representative has prepared an application intake for ' + asset + ' (reference ' + reference + ').' + partnerLine + ' Use the secure invitation link to create your own account or sign in, verify your email address and continue. This link expires on ' + expiry + '. Do not forward it to anyone.',
+      heading: applicantName ? 'Hello ' + applicantName + ', your application starter is ready' : 'Your application starter is ready',
+      message: initiatorLine + asset + ' (reference ' + reference + ').' + partnerLine +
+        ' Open the secure invitation link, sign in or create your own Oxford account, and verify the invited email address. You must review the information, complete the application and personally accept all required declarations and consents. The partner representative cannot accept declarations or consents on your behalf. This link expires on ' + expiry + '. Do not forward it to anyone.',
       actionUrl,
     }
   }

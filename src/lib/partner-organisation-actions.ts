@@ -4,9 +4,14 @@ import { and, desc, eq, gt, inArray, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../../db'
 import {
+  applicationIntakes,
+  assetCategories,
+  assetIndustries,
+  assetTypes,
   auditEvents,
   authChallenges,
   authCredentials,
+  partnerAssistedSessions,
   partnerBranches,
   partnerInvitationBranches,
   partnerInvitations,
@@ -1065,10 +1070,123 @@ export const getMyPartnerOrganisationWorkspaceData = createServerFn({ method: 'G
         }))
     }
 
+    let assistedIntakes: Array<{
+      id: string
+      reference: string
+      version: number
+      status: string
+      branchId: string
+      branchCode: string
+      branchName: string
+      agentUserId: string
+      applicantType: string
+      category: string
+      assetName: string | null
+      createdAt: Date
+      expiresAt: Date
+      customerVerifiedAt: Date | null
+      submittedAt: Date | null
+    }> = []
+
+    if (capabilities.includes('assisted_intakes.view_all')) {
+      assistedIntakes = await db.select({
+        id: partnerAssistedSessions.id,
+        reference: partnerAssistedSessions.reference,
+        version: partnerAssistedSessions.version,
+        status: partnerAssistedSessions.status,
+        branchId: partnerAssistedSessions.branchId,
+        branchCode: partnerBranches.branchCode,
+        branchName: partnerBranches.displayName,
+        agentUserId: partnerAssistedSessions.agentUserId,
+        applicantType: applicationIntakes.applicantType,
+        category: applicationIntakes.category,
+        assetName: applicationIntakes.assetTypeNameSnapshot,
+        createdAt: partnerAssistedSessions.createdAt,
+        expiresAt: partnerAssistedSessions.expiresAt,
+        customerVerifiedAt: partnerAssistedSessions.customerVerifiedAt,
+        submittedAt: partnerAssistedSessions.submittedAt,
+      }).from(partnerAssistedSessions)
+        .innerJoin(applicationIntakes, eq(applicationIntakes.id, partnerAssistedSessions.intakeId))
+        .innerJoin(partnerBranches, and(
+          eq(partnerBranches.id, partnerAssistedSessions.branchId),
+          eq(partnerBranches.organisationId, partnerAssistedSessions.organisationId),
+        ))
+        .where(eq(partnerAssistedSessions.organisationId, membership.organisationId))
+        .orderBy(desc(partnerAssistedSessions.createdAt))
+        .limit(100)
+    } else if (capabilities.includes('assisted_intakes.view_branch') && branches.length > 0) {
+      assistedIntakes = await db.select({
+        id: partnerAssistedSessions.id,
+        reference: partnerAssistedSessions.reference,
+        version: partnerAssistedSessions.version,
+        status: partnerAssistedSessions.status,
+        branchId: partnerAssistedSessions.branchId,
+        branchCode: partnerBranches.branchCode,
+        branchName: partnerBranches.displayName,
+        agentUserId: partnerAssistedSessions.agentUserId,
+        applicantType: applicationIntakes.applicantType,
+        category: applicationIntakes.category,
+        assetName: applicationIntakes.assetTypeNameSnapshot,
+        createdAt: partnerAssistedSessions.createdAt,
+        expiresAt: partnerAssistedSessions.expiresAt,
+        customerVerifiedAt: partnerAssistedSessions.customerVerifiedAt,
+        submittedAt: partnerAssistedSessions.submittedAt,
+      }).from(partnerAssistedSessions)
+        .innerJoin(applicationIntakes, eq(applicationIntakes.id, partnerAssistedSessions.intakeId))
+        .innerJoin(partnerBranches, and(
+          eq(partnerBranches.id, partnerAssistedSessions.branchId),
+          eq(partnerBranches.organisationId, partnerAssistedSessions.organisationId),
+        ))
+        .where(and(
+          eq(partnerAssistedSessions.organisationId, membership.organisationId),
+          inArray(partnerAssistedSessions.branchId, branches.map((branch) => branch.id)),
+        ))
+        .orderBy(desc(partnerAssistedSessions.createdAt))
+        .limit(100)
+    } else if (capabilities.includes('assisted_intakes.view_own')) {
+      assistedIntakes = await db.select({
+        id: partnerAssistedSessions.id,
+        reference: partnerAssistedSessions.reference,
+        version: partnerAssistedSessions.version,
+        status: partnerAssistedSessions.status,
+        branchId: partnerAssistedSessions.branchId,
+        branchCode: partnerBranches.branchCode,
+        branchName: partnerBranches.displayName,
+        agentUserId: partnerAssistedSessions.agentUserId,
+        applicantType: applicationIntakes.applicantType,
+        category: applicationIntakes.category,
+        assetName: applicationIntakes.assetTypeNameSnapshot,
+        createdAt: partnerAssistedSessions.createdAt,
+        expiresAt: partnerAssistedSessions.expiresAt,
+        customerVerifiedAt: partnerAssistedSessions.customerVerifiedAt,
+        submittedAt: partnerAssistedSessions.submittedAt,
+      }).from(partnerAssistedSessions)
+        .innerJoin(applicationIntakes, eq(applicationIntakes.id, partnerAssistedSessions.intakeId))
+        .innerJoin(partnerBranches, and(
+          eq(partnerBranches.id, partnerAssistedSessions.branchId),
+          eq(partnerBranches.organisationId, partnerAssistedSessions.organisationId),
+        ))
+        .where(and(
+          eq(partnerAssistedSessions.organisationId, membership.organisationId),
+          eq(partnerAssistedSessions.agentUserId, session.user.id),
+        ))
+        .orderBy(desc(partnerAssistedSessions.createdAt))
+        .limit(100)
+    }
+
+    const now = new Date()
+    assistedIntakes = assistedIntakes.map((assisted) => ({
+      ...assisted,
+      status: assisted.status === 'awaiting_customer' && assisted.expiresAt <= now
+        ? 'expired'
+        : assisted.status,
+    }))
+
     return {
       ...membership,
       branches,
       members,
+      assistedIntakes,
       capabilities,
     }
   }))
@@ -1077,7 +1195,23 @@ export const getMyPartnerOrganisationWorkspaceData = createServerFn({ method: 'G
     throw new Error('This Oxford account does not currently have an active membership in an approved partner organisation.')
   }
 
-  return { userId: session.user.id, organisations }
+  const assetOptions = await db.select({
+    id: assetTypes.id,
+    name: assetTypes.name,
+    category: assetCategories.financeCategory,
+    categoryName: assetCategories.name,
+    industryName: assetIndustries.name,
+  }).from(assetTypes)
+    .innerJoin(assetCategories, eq(assetCategories.id, assetTypes.categoryId))
+    .innerJoin(assetIndustries, eq(assetIndustries.id, assetCategories.industryId))
+    .where(and(
+      eq(assetTypes.isActive, true),
+      eq(assetCategories.isActive, true),
+      eq(assetIndustries.isActive, true),
+    ))
+    .orderBy(assetIndustries.name, assetCategories.name, assetTypes.name)
+
+  return { userId: session.user.id, organisations, assetOptions }
 })
 
 const previewPartnerInvitationInput = z.object({

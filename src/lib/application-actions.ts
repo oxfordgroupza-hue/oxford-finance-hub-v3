@@ -20,6 +20,8 @@ import {
   financeProducts,
   integrationOperations,
   notifications,
+  partnerAssistedSessionEvents,
+  partnerAssistedSessions,
   referrals,
   partnerRegistrations,
   applicationStatusHistory,
@@ -30,6 +32,11 @@ import { withoutApplicantPii } from './applicant-pii-sanitization'
 import { calculateFinanceAmount } from './fee-calculation'
 import { generateApplicationPack } from './pdf-pack-actions'
 import { decryptApplicantData, encryptApplicantData, fingerprintIdentityNumber } from './pii-crypto.server'
+import {
+  resolvePartnerAssistedSessionTransition,
+  type PartnerAssistedSessionStatus,
+} from './partner-assisted-intake'
+import { isPartnerOrganisationFeatureEnabled } from './partner-organisation-access'
 
 const submissionInput = z.object({
   idempotencyKey: z.string().uuid(),
@@ -115,6 +122,9 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
     assertApplicationProcessingEnabled()
     const submissionSession = await requireCustomerPermission('own_applications.create')
     const identity = await requireVerifiedIdentity()
+    const request = getRequest()
+    const consentIpAddress = request.headers.get('cf-connecting-ip')?.slice(0, 64) ?? null
+    const consentUserAgent = request.headers.get('user-agent')?.slice(0, 500) ?? null
 
     const form = data.form
     const applicantType = required(form, 'applicantType')
@@ -339,6 +349,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
       }
 
       let officeSourceApplication: typeof financeApplications.$inferSelect | null = null
+      let assistedSession: typeof partnerAssistedSessions.$inferSelect | null = null
       let referralCode = value(form, 'referralCode').toUpperCase()
       if (data.sourceApplicationId) {
         if (data.draftId) throw new Error('An Office-created application cannot be submitted as a separate saved draft.')
@@ -347,9 +358,40 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
             eq(financeApplications.id, data.sourceApplicationId),
             eq(financeApplications.customerId, customer.id),
             eq(financeApplications.status, 'Draft'),
-          )).limit(1)
-        if (!sourceApplication || !['office_intake', 'partner_referral_intake'].includes(String(sourceApplication.applicationData.source))) {
+          )).limit(1).for('update')
+        const sourceType = String(sourceApplication?.applicationData.source ?? '')
+        if (!sourceApplication || !['office_intake', 'partner_referral_intake', 'partner_organisation_assisted_intake'].includes(sourceType)) {
           throw new Error('The assisted application draft could not be found for your account.')
+        }
+        if (sourceType === 'partner_organisation_assisted_intake' &&
+            !isPartnerOrganisationFeatureEnabled(getServerEnv('OXFORD_PARTNER_ORGANISATIONS_ENABLED'))) {
+          throw new Error('Partner-assisted applications are not enabled in this environment.')
+        }
+        if (sourceType === 'partner_organisation_assisted_intake') {
+          const [linkedSession] = await tx.select().from(partnerAssistedSessions)
+            .where(and(
+              eq(partnerAssistedSessions.applicationId, sourceApplication.id),
+              eq(partnerAssistedSessions.customerUserId, account.id),
+              eq(partnerAssistedSessions.customerId, customer.id),
+              eq(partnerAssistedSessions.status, 'customer_verified'),
+            )).limit(1).for('update')
+          if (!linkedSession) {
+            throw new Error('This partner-assisted application has not been verified by the customer or is no longer available.')
+          }
+          const transition = resolvePartnerAssistedSessionTransition({
+            status: linkedSession.status as PartnerAssistedSessionStatus,
+            action: 'customer_submit',
+            actorType: 'customer',
+            actorUserId: account.id,
+            agentUserId: linkedSession.agentUserId,
+            customerUserId: linkedSession.customerUserId,
+            expiresAt: linkedSession.expiresAt,
+            now: new Date(),
+          })
+          if (!transition.allowed) {
+            throw new Error('Only the verified customer can submit this partner-assisted application.')
+          }
+          assistedSession = linkedSession
         }
         officeSourceApplication = sourceApplication
         const originalReferralCode = sourceApplication.referralCode ?? ''
@@ -399,6 +441,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
         referringPartnerBusinessName = partner.businessName
       }
 
+      const submittedAt = new Date()
       const reference = officeSourceApplication?.reference ?? createApplicationReference()
       const [application] = officeSourceApplication
         ? await tx.update(financeApplications).set({
@@ -412,7 +455,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
             assetCategoryNameSnapshot: selectedAssetCategory.name,
             assetTypeNameSnapshot: selectedAssetType.name,
             referralCode: referralCode || null,
-            submittedAt: new Date(),
+            submittedAt,
             idNumberFingerprint: sensitiveData.idNumber ? fingerprintIdentityNumber(String(sensitiveData.idNumber)) : null,
             applicationData: officeSourceApplication
               ? { ...withoutApplicantPii(officeSourceApplication.applicationData), ...safeData, source: officeSourceApplication.applicationData.source }
@@ -436,7 +479,7 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
             assetCategoryNameSnapshot: selectedAssetCategory.name,
             assetTypeNameSnapshot: selectedAssetType.name,
             referralCode: referralCode || null,
-            submittedAt: new Date(),
+            submittedAt,
             idNumberFingerprint: sensitiveData.idNumber ? fingerprintIdentityNumber(String(sensitiveData.idNumber)) : null,
             applicationData: safeData,
           }).returning({ id: financeApplications.id })
@@ -465,7 +508,44 @@ export const submitFinanceApplication = createServerFn({ method: 'POST' })
         consentType,
         accepted,
         wordingVersion: consentVersion,
+        ipAddress: consentIpAddress,
+        userAgent: consentUserAgent,
       })))
+
+      if (assistedSession) {
+        const [submittedSession] = await tx.update(partnerAssistedSessions).set({
+          status: 'submitted',
+          customerConfirmedAt: submittedAt,
+          submittedAt,
+          version: assistedSession.version + 1,
+          updatedAt: submittedAt,
+        }).where(and(
+          eq(partnerAssistedSessions.id, assistedSession.id),
+          eq(partnerAssistedSessions.status, 'customer_verified'),
+          eq(partnerAssistedSessions.customerUserId, account.id),
+          eq(partnerAssistedSessions.customerId, customer.id),
+          eq(partnerAssistedSessions.applicationId, application.id),
+          eq(partnerAssistedSessions.version, assistedSession.version),
+        )).returning({ id: partnerAssistedSessions.id })
+        if (!submittedSession) {
+          throw new Error('The partner-assisted session changed while your application was being submitted. No submission was saved; please refresh and try again.')
+        }
+        await tx.insert(partnerAssistedSessionEvents).values({
+          organisationId: assistedSession.organisationId,
+          sessionId: assistedSession.id,
+          eventType: 'application_submitted',
+          actorType: 'customer',
+          actorUserId: account.id,
+          details: {
+            applicationReference: reference,
+            consentCount: consents.length,
+            consentVersion,
+          },
+          ipAddress: consentIpAddress,
+          userAgent: consentUserAgent,
+          occurredAt: submittedAt,
+        })
+      }
 
       if (referralCode && referringPartnerUserId && !officeSourceApplication) {
         await tx.insert(referrals).values({

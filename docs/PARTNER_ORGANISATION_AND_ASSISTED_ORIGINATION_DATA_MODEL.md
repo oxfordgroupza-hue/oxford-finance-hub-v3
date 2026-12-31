@@ -80,10 +80,11 @@ Record onboarding evidence, due-diligence checks, approved partner terms, status
 
 ### 2.7 Source implementation status — 31 December 2026
 
-The following additive Drizzle definitions now exist in `db/schema.ts`:
+The following eight additive Drizzle definitions now exist in `db/schema.ts`:
 
 - `partner_organisations`, `partner_branches`, `partner_memberships`;
-- `partner_membership_branches`, `partner_invitations`, `partner_invitation_branches`.
+- `partner_membership_branches`, `partner_invitations`, `partner_invitation_branches`;
+- `partner_assisted_sessions`, `partner_assisted_session_events`.
 
 Nullable attribution columns have also been added to the source model for `partner_registrations`, `referrals`, `application_intakes` and `settlement_records`. The settlement record stores organisation/branch/agent identity snapshots in addition to nullable relational IDs. Existing partner user, registration, referral and settlement ownership fields remain intact.
 
@@ -100,16 +101,21 @@ The following source-level service and routes are now drafted:
 
 - `src/lib/partner-organisation-actions.ts`: Office organisation directory/create/branch/lifecycle/first-admin invitation actions; partner member invitations; invitation preview/acceptance; and membership-scoped workspace data. Mutations use permission checks, same-origin checks, version checks/row locks where appropriate, and central audit events.
 - `src/lib/partner-organisation-member-actions.ts`: suspend, reinstate, revoke and branch-scope reassignment for subordinate members. Operations lock and re-read the actor, target, organisation and current branch grants; they preserve branch-grant history, invalidate outstanding invitation challenges on revocation and audit the change. Branch managers receive a distinct `members.manage_branch` capability, limited to sales agents/read-only members inside their assigned branches.
+- `src/lib/partner-organisation-intake-actions.ts`: partner-assisted starter intake creation, invitation reissue and cancellation. It re-resolves the active organisation, membership, role and branch scope in the transaction, stores applicant contact data encrypted, rotates the single-use invitation token on reissue, queues a customer-only invitation and writes session/audit events. It never returns the bearer token to the agent.
+- `src/lib/partner-assisted-intake.ts`: tested session transition policy. Only the invited customer can verify and submit; an authorised partner may cancel before customer verification, but cannot cancel a customer-verified session; invitation expiry and terminal states are enforced.
+- `src/lib/office-intake-actions.ts` and `src/lib/application-actions.ts`: connect customer invitation claim and customer-owned submission to the assisted-session lifecycle. Customer submission records the existing consent rows with Cloudflare client IP/user-agent evidence and the assisted-session submission event.
 - `src/routes/office.partner-organisations.tsx`: separate Office screen for organisation creation/review, branch creation, first/additional organisation-admin invitations, and current member/branch overview. The existing legacy Partner Registrations screen remains separate.
-- `src/routes/partner-organisation.tsx`: membership-scoped partner workspace showing only permitted branches; role-limited team roster and subordinate invitation UI.
+- `src/routes/partner-organisation.tsx`: membership-scoped partner workspace showing only permitted branches; role-limited team roster/invitation UI, starter-intake form and status-only assisted-application timeline.
 - `src/routes/partner-invitation.tsx`: one-time invitation preview/acceptance for a new customer-base Oxford account or a person signing into their existing Oxford account.
 - `src/lib/cloudflare-auth-email.ts`: partner invitation email purpose/template, with Preview recipient and same-host link controls.
 
 Partner member invitations re-resolve the inviter's current organisation, membership, account and branch permissions inside the database transaction. Organisation administrators can invite subordinate roles; branch managers can invite only sales agents/read-only users within their current branch scope. Member invitation branch scope is held separately from active membership scope and is copied to the membership only after the invitee accepts. A customer account is not globally promoted to the legacy partner account type.
 
-**Release gate:** every new organisation server function checks `OXFORD_PARTNER_ORGANISATIONS_ENABLED === 'true'` before querying any of the six tables. The variable is not set in Preview or Production. The six tables and attribution columns therefore remain source-only; all new organisation screens/actions are non-operational until the additive M28 schema has been reviewed and applied to the isolated Preview database and acceptance has passed. No M28 SQL file, SQL execution, schema migration or data backfill has been created or applied. The 43-table Preview baseline was measured before these six new source definitions were introduced.
+**Release gate:** every new organisation server function checks `OXFORD_PARTNER_ORGANISATIONS_ENABLED === 'true'` before querying the eight new tables or their new attribution columns. The variable is not set in Preview or Production. The eight tables and attribution columns therefore remain source-only; all new organisation screens/actions are non-operational until the additive M28 schema has been reviewed and applied to the isolated Preview database and acceptance has passed. No M28 SQL file, SQL execution, schema migration or data backfill has been created or applied. The 43-table Preview baseline was measured before these eight new source definitions were introduced.
 
-**Not yet implemented:** branch suspension/closure and branch reactivation UI/actions; the assisted-application session/event tables and customer confirmation flow; organisation-level commercial terms; legacy registration backfill/reconciliation; Office-side member lifecycle override controls; desktop/mobile parity acceptance. These remain explicit follow-on work, not completed capabilities.
+**Assisted-intake boundary:** the current source flow is an invitation-backed starter, not yet a live shared form. The partner records only applicant name/email/phone, applicant type, finance category and catalogue asset. The customer opens the single-use invitation, signs in with the matching verified email, claims the draft, completes the full application and personally accepts the declarations/consents. The partner workspace receives status-only session summaries, not applicant contact details, application PII or documents. The partner cannot submit or consent for the customer.
+
+**Not yet implemented:** live co-completion of the full application while the customer is present; material-draft version confirmation/reconfirmation; branch suspension/closure and branch reactivation UI/actions; organisation-level commercial terms and settlement/payout attribution for the new partner model; legacy registration backfill/reconciliation; Office-side member lifecycle override controls; desktop/mobile parity acceptance. These remain explicit follow-on work, not completed capabilities.
 
 ## 3. Existing-record compatibility and attribution
 
@@ -133,35 +139,33 @@ Add nullable organisation/branch/agent references to new business records while 
 
 Partner-assisted capture must be a distinct origin mode, not a partner pretending to be the customer.
 
-### Proposed records
+### Implemented source records
 
-`assisted_application_sessions`:
-- session ID and application/intake reference;
-- partner organisation, branch and authenticated agent;
-- customer contact fingerprint and encrypted draft payload;
-- status: capturing, awaiting_customer_confirmation, customer_confirmed, submitted, expired, cancelled;
-- expiry, confirmation and submission timestamps;
-- current draft version and optimistic concurrency token.
+`partner_assisted_sessions`:
+- organisation, branch, active membership, authenticated agent and unique intake reference;
+- link to the existing encrypted `application_intakes` starter;
+- verified customer user/customer IDs and application ID, populated only after customer claim;
+- status: `awaiting_customer`, `customer_verified`, `submitted`, `expired`, `cancelled`;
+- invitation expiry, customer verification, customer confirmation and submission timestamps;
+- optimistic lifecycle version and cancellation actor/reason.
 
-`assisted_application_events`:
-- append-only event ID and session ID;
-- event type, actor type and actor user ID where applicable;
-- draft version, consent wording version and non-sensitive event metadata;
-- event timestamp and request correlation ID.
+`partner_assisted_session_events`:
+- organisation/session IDs, event type, actor type/user;
+- sanitised non-PII event metadata;
+- request IP/user-agent evidence fields and event timestamp.
 
-Do not store one-time customer confirmation codes or bearer tokens in plaintext. Keep them hashed, short-lived, purpose-bound and single-use.
+The M28 migration must add database-level update/delete protection to the event table. The source model currently defines the table and constraints; no DDL or immutability trigger has been applied. The invitation token remains hashed in `application_intakes`; the raw token is only placed inside the encrypted notification payload and is never returned to the partner agent or written to audit metadata.
 
-### Required flow
+### Implemented customer-confirmation flow
 
-1. The partner agent signs in and selects an organisation/branch they are authorised to use.
-2. The agent creates a new assisted session. The server derives the agent, organisation and branch from the authenticated membership, not from trusted client fields.
-3. The agent captures the application while the customer is present. Save/resume is permitted; submission is not.
-4. The customer independently reviews the captured information, corrects it where necessary, receives the relevant privacy/credit-sharing notices and confirms the exact version being submitted.
-5. Record the customer confirmation, consent wording/version, timestamp, confirmation method and the exact draft version. A change to material application data invalidates the previous confirmation and requires reconfirmation.
-6. Only after valid customer confirmation may the application be submitted. The partner agent remains the recorded originator; the customer remains the applicant and consent-giver.
-7. The customer can later access the application through their own account. The partner can see only permitted status/referral information, not private customer documents or unrestricted financial details.
+1. The partner agent signs in and selects an organisation and branch inside their current membership scope.
+2. The agent creates a minimal starter containing applicant name/email/phone, applicant type, finance category and catalogue asset. The server derives the agent and active membership from the authenticated session and checks branch grants inside the transaction.
+3. Oxford queues a single-use customer invitation. The invitation expires after 72 hours and is bound to the supplied email fingerprint. An authorised partner user can reissue an unclaimed invitation, which rotates the token and invalidates the previous link.
+4. The customer opens the invitation, signs in or creates their own Oxford customer account, and must match the invited verified email. The claim transaction creates the customer's application draft and moves the assisted session to `customer_verified`.
+5. The customer completes the full application through their own account. The submission transaction records the existing consent rows and moves the assisted session to `submitted`; only the customer session can perform this transition.
+6. The partner workspace exposes only reference, branch, asset/category, status and lifecycle timestamps. It does not return applicant email, name, financial data, application PII or documents.
 
-A partner agent must never set a customer password, create a customer session, accept consent on the customer's behalf or submit an unconfirmed application.
+A partner agent must never set a customer password, create a customer session, accept consent on the customer's behalf or submit an unconfirmed application. Live shared-form completion and exact draft-version reconfirmation remain future work.
 
 ## 5. Required authorization invariants
 
@@ -177,12 +181,12 @@ A partner agent must never set a customer password, create a customer session, a
 ## 6. Implementation order
 
 1. Complete the remaining migration-control evidence for isolated Preview: historical SQL checksums, full trigger/function-body review, database roles/grants/RLS inventory and reviewed baseline attestation. The read-only 43-table source/Preview comparison itself is complete.
-2. Review the six-table additive Drizzle source model and nullable attribution columns. Draft M28 SQL separately only after the remaining baseline controls have been accepted; do not apply it without explicit approval.
+2. Review the eight-table additive Drizzle source model and nullable attribution columns, including append-only protection for assisted-session events. Draft M28 SQL separately only after the remaining baseline controls have been accepted; do not apply it without explicit approval.
 3. Add an idempotent, reviewable legacy registration-to-organisation backfill, with ambiguity reporting and no automatic merges.
 4. Implement office-created organisation onboarding and first-administrator invitation, including exact user/challenge/membership binding.
 5. Implement partner staff/branch management and server-side scope enforcement for every request.
 6. Migrate referral, terms and settlement write paths to include organisation/branch/agent attribution while retaining historical snapshots.
-7. Implement assisted capture, customer confirmation and immutable event evidence.
+7. Extend the invitation-backed starter into live onsite co-completion with customer-controlled review, material-change reconfirmation and immutable event evidence.
 8. Add browser/desktop parity tests and end-to-end acceptance before any production rollout.
 
-The six new tables and attribution columns currently exist only in the local Drizzle source model. No M28 SQL migration, database DDL, data backfill, Preview schema change or Production change has been created or applied.
+The eight new tables and attribution columns currently exist only in the local Drizzle source model. No M28 SQL migration, database DDL, data backfill, Preview schema change or Production change has been created or applied.

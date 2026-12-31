@@ -3,6 +3,8 @@ import { getTableName } from 'drizzle-orm'
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core'
 import {
   applicationIntakes,
+  partnerAssistedSessionEvents,
+  partnerAssistedSessions,
   partnerBranches,
   partnerInvitationBranches,
   partnerInvitations,
@@ -35,13 +37,15 @@ function checkNames(table: Parameters<typeof getTableConfig>[0]) {
 }
 
 describe('partner organisation schema', () => {
-  it('defines the six additive organisation, branch, membership and invitation tables', () => {
+  it('defines the eight additive organisation, branch, membership, invitation and assisted-session tables', () => {
     expect(getTableName(partnerOrganisations)).toBe('partner_organisations')
     expect(getTableName(partnerBranches)).toBe('partner_branches')
     expect(getTableName(partnerMemberships)).toBe('partner_memberships')
     expect(getTableName(partnerMembershipBranches)).toBe('partner_membership_branches')
     expect(getTableName(partnerInvitations)).toBe('partner_invitations')
     expect(getTableName(partnerInvitationBranches)).toBe('partner_invitation_branches')
+    expect(getTableName(partnerAssistedSessions)).toBe('partner_assisted_sessions')
+    expect(getTableName(partnerAssistedSessionEvents)).toBe('partner_assisted_session_events')
   })
 
   it('constrains organisation lifecycle transitions and registration identifiers', () => {
@@ -160,6 +164,19 @@ describe('partner organisation schema', () => {
     ]))
   })
 
+  it('prevents duplicate open partner-assisted intakes for the same organisation and email fingerprint', () => {
+    const index = config(applicationIntakes).indexes.find(
+      (candidate) => candidate.config.name === 'application_intakes_partner_open_email_uq',
+    )
+    expect(index?.config.unique).toBe(true)
+    const organisationIntakeIndex = config(applicationIntakes).indexes.find(
+      (candidate) => candidate.config.name === 'application_intakes_partner_organisation_id_uq',
+    )
+    expect(organisationIntakeIndex?.config.unique).toBe(true)
+    expect(dialect.sqlToQuery(index!.config.where as never).sql).toContain('claimed_at')
+    expect(dialect.sqlToQuery(index!.config.where as never).sql).toContain('revoked_at')
+  })
+
   it('keeps assisted intake legacy registration linkage and adds nullable organisation attribution', () => {
     expect(columnNames(applicationIntakes)).toEqual(expect.arrayContaining([
       'partner_registration_id',
@@ -210,6 +227,54 @@ describe('partner organisation schema', () => {
     expect(activeIndex?.config.unique).toBe(true)
     expect(activeIndex?.config.where).toBeDefined()
     expect(dialect.sqlToQuery(activeIndex!.config.where as never).sql).toContain('revoked_at')
+  })
+
+  it('requires verified customer identity and customer submission evidence on assisted sessions', () => {
+    expect(checkNames(partnerAssistedSessions)).toEqual(expect.arrayContaining([
+      'partner_assisted_sessions_status_check',
+      'partner_assisted_sessions_verification_method_check',
+      'partner_assisted_sessions_customer_identity_check',
+      'partner_assisted_sessions_application_check',
+      'partner_assisted_sessions_submission_check',
+      'partner_assisted_sessions_expiry_check',
+      'partner_assisted_sessions_cancellation_check',
+      'partner_assisted_sessions_version_check',
+    ]))
+    expect(columnNames(partnerAssistedSessions)).toEqual(expect.arrayContaining([
+      'organisation_id',
+      'branch_id',
+      'membership_id',
+      'agent_user_id',
+      'intake_id',
+      'customer_user_id',
+      'customer_id',
+      'application_id',
+      'customer_verified_at',
+      'customer_confirmed_at',
+      'submitted_at',
+      'expires_at',
+      'version',
+    ]))
+    const indexes = config(partnerAssistedSessions).indexes
+    expect(indexes.find((index) => index.config.name === 'partner_assisted_sessions_intake_uq')?.config.unique).toBe(true)
+    expect(indexes.find((index) => index.config.name === 'partner_assisted_sessions_application_uq')?.config.unique).toBe(true)
+  })
+
+  it('records assisted-session events with a constrained actor and event type', () => {
+    expect(checkNames(partnerAssistedSessionEvents)).toEqual(expect.arrayContaining([
+      'partner_assisted_session_events_type_check',
+      'partner_assisted_session_events_actor_check',
+    ]))
+    expect(columnNames(partnerAssistedSessionEvents)).toEqual(expect.arrayContaining([
+      'session_id',
+      'organisation_id',
+      'actor_type',
+      'actor_user_id',
+      'details',
+      'ip_address',
+      'user_agent',
+      'occurred_at',
+    ]))
   })
 
   it('records membership roles and invitation states as constrained values', () => {

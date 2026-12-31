@@ -2,7 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { getServerEnv } from './server-runtime-env'
 import { getRequest } from '@tanstack/react-start/server'
 import { createHash, randomBytes } from 'node:crypto'
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../../db'
 import {
@@ -12,6 +12,8 @@ import {
   assetTypes,
   auditEvents,
   notifications,
+  partnerAssistedSessionEvents,
+  partnerAssistedSessions,
   partnerRegistrations,
   customers,
   financeApplications,
@@ -28,6 +30,11 @@ import { createOfficeInvitationToken } from './office-intake-security'
 import { getOfficeInvitationClaimBlockReason } from './office-intake-security'
 import { hashOfficeInvitationToken } from './office-intake-security'
 import { getApprovedOfficeIntakeOrigin } from './office-intake-validation'
+import { isPartnerOrganisationFeatureEnabled } from './partner-organisation-access'
+import {
+  resolvePartnerAssistedSessionTransition,
+  type PartnerAssistedSessionStatus,
+} from './partner-assisted-intake'
 
 const intakeInput = z.object({
   applicantEmail: z.string().trim().email().max(254),
@@ -382,23 +389,87 @@ export const revokeOfficeApplicantIntake = createServerFn({ method: 'POST' })
   .validator((input: unknown) => idInput.parse(input))
   .handler(async ({ data }) => {
     const session = await requireIntakeOffice()
-    const [row] = await db.update(applicationIntakes).set({
-      status: 'revoked',
-      revokedAt: new Date(),
-      tokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
-      updatedAt: new Date(),
-    }).where(and(
-      eq(applicationIntakes.id, data.intakeId),
-      isNull(applicationIntakes.claimedAt),
-      isNull(applicationIntakes.revokedAt),
-    )).returning({ id: applicationIntakes.id, reference: applicationIntakes.reference })
-    if (!row) throw new Error('This intake is already claimed, revoked or unavailable.')
-    await db.insert(auditEvents).values({
-      actorUserId: session.user.id,
-      event: 'application_intake.revoked',
-      resource: 'application_intake',
-      resourceId: row.id,
-      details: { reference: row.reference },
+    const now = new Date()
+    const partnerFeatureEnabled = isPartnerOrganisationFeatureEnabled(
+      getServerEnv('OXFORD_PARTNER_ORGANISATIONS_ENABLED'),
+    )
+    await db.transaction(async (tx) => {
+      let intake: { id: string; reference: string; partnerOrganisationId: string | null } | undefined
+      if (partnerFeatureEnabled) {
+        const [fullIntake] = await tx.select({
+          id: applicationIntakes.id,
+          reference: applicationIntakes.reference,
+          partnerOrganisationId: applicationIntakes.partnerOrganisationId,
+        }).from(applicationIntakes).where(eq(applicationIntakes.id, data.intakeId))
+          .limit(1).for('update')
+        intake = fullIntake
+      } else {
+        const [legacyIntake] = await tx.select({
+          id: applicationIntakes.id,
+          reference: applicationIntakes.reference,
+        }).from(applicationIntakes).where(eq(applicationIntakes.id, data.intakeId))
+          .limit(1).for('update')
+        intake = legacyIntake ? { ...legacyIntake, partnerOrganisationId: null } : undefined
+      }
+      if (!intake) throw new Error('This intake is already claimed, revoked or unavailable.')
+
+      const [revoked] = await tx.update(applicationIntakes).set({
+        status: 'revoked',
+        revokedAt: now,
+        tokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
+        updatedAt: now,
+      }).where(and(
+        eq(applicationIntakes.id, data.intakeId),
+        isNull(applicationIntakes.claimedAt),
+        isNull(applicationIntakes.revokedAt),
+      )).returning({ id: applicationIntakes.id, reference: applicationIntakes.reference })
+      if (!revoked) throw new Error('This intake is already claimed, revoked or unavailable.')
+
+      if (intake.partnerOrganisationId && partnerFeatureEnabled) {
+        const [assistedSession] = await tx.select().from(partnerAssistedSessions)
+          .where(eq(partnerAssistedSessions.intakeId, intake.id))
+          .limit(1)
+          .for('update')
+        if (assistedSession?.status === 'awaiting_customer') {
+          const expired = assistedSession.expiresAt <= now
+          const cancellationReason = 'Revoked by authorised Office administrator.'
+          const [updatedSession] = await tx.update(partnerAssistedSessions).set({
+            status: expired ? 'expired' : 'cancelled',
+            expiredAt: expired ? now : null,
+            cancelledBy: expired ? null : session.user.id,
+            cancelledAt: expired ? null : now,
+            cancellationReason: expired ? null : cancellationReason,
+            version: assistedSession.version + 1,
+            updatedAt: now,
+          }).where(and(
+            eq(partnerAssistedSessions.id, assistedSession.id),
+            eq(partnerAssistedSessions.status, 'awaiting_customer'),
+            eq(partnerAssistedSessions.version, assistedSession.version),
+          )).returning({ id: partnerAssistedSessions.id })
+          if (updatedSession) {
+            await tx.insert(partnerAssistedSessionEvents).values({
+              organisationId: assistedSession.organisationId,
+              sessionId: assistedSession.id,
+              eventType: expired ? 'expired' : 'cancelled',
+              actorType: 'office',
+              actorUserId: session.user.id,
+              details: {
+                reference: assistedSession.reference,
+                reason: expired ? 'Invitation expired before Office revocation.' : cancellationReason,
+              },
+              occurredAt: now,
+            })
+          }
+        }
+      }
+
+      await tx.insert(auditEvents).values({
+        actorUserId: session.user.id,
+        event: 'application_intake.revoked',
+        resource: 'application_intake',
+        resourceId: revoked.id,
+        details: { reference: revoked.reference },
+      })
     })
     return { success: true }
   })
@@ -438,8 +509,35 @@ export const resendOfficeApplicantInvitation = createServerFn({ method: 'POST' }
   .handler(async ({ data }) => {
     const session = await requireIntakeOffice()
     const invitationOrigin = approvedIntakeOrigin()
-    const [row] = await db.select().from(applicationIntakes)
-      .where(eq(applicationIntakes.id, data.intakeId)).limit(1)
+    type ResendRow = Pick<typeof applicationIntakes.$inferSelect,
+      'id' | 'reference' | 'applicantEmail' | 'applicantEmailFingerprint' |
+      'applicantPiiCiphertext' | 'applicantName' | 'phone' | 'assetTypeId' |
+      'partnerRegistrationId' | 'claimedAt' | 'revokedAt' | 'status'>
+    let row: ResendRow | undefined
+    if (isPartnerOrganisationFeatureEnabled(getServerEnv('OXFORD_PARTNER_ORGANISATIONS_ENABLED'))) {
+      const [fullRow] = await db.select().from(applicationIntakes)
+        .where(eq(applicationIntakes.id, data.intakeId)).limit(1)
+      if (fullRow?.partnerOrganisationId) {
+        throw new Error('Partner-assisted invitations must be reissued from the partner organisation workspace.')
+      }
+      row = fullRow
+    } else {
+      const [legacyRow] = await db.select({
+        id: applicationIntakes.id,
+        reference: applicationIntakes.reference,
+        applicantEmail: applicationIntakes.applicantEmail,
+        applicantEmailFingerprint: applicationIntakes.applicantEmailFingerprint,
+        applicantPiiCiphertext: applicationIntakes.applicantPiiCiphertext,
+        applicantName: applicationIntakes.applicantName,
+        phone: applicationIntakes.phone,
+        assetTypeId: applicationIntakes.assetTypeId,
+        partnerRegistrationId: applicationIntakes.partnerRegistrationId,
+        claimedAt: applicationIntakes.claimedAt,
+        revokedAt: applicationIntakes.revokedAt,
+        status: applicationIntakes.status,
+      }).from(applicationIntakes).where(eq(applicationIntakes.id, data.intakeId)).limit(1)
+      row = legacyRow
+    }
     if (!row || row.claimedAt || row.revokedAt || row.status === 'claimed' || row.status === 'revoked') {
       throw new Error('This intake cannot be re-invited.')
     }
@@ -513,12 +611,89 @@ export const claimOfficeApplicantIntake = createServerFn({ method: 'POST' })
       throw new Error('Sign in with a verified customer account before continuing with this invitation.')
     }
     const identityEmail = identity.email
+    const request = getRequest()
+    const requestIpAddress = request.headers.get('cf-connecting-ip')?.slice(0, 64) ?? null
+    const requestUserAgent = request.headers.get('user-agent')?.slice(0, 500) ?? null
     const tokenHash = hashOfficeInvitationToken(data.token)
     return db.transaction(async (tx) => {
       await tx.execute(sql`select id from application_intakes where token_hash = ${tokenHash} for update`)
-      const [intake] = await tx.select().from(applicationIntakes)
-        .where(eq(applicationIntakes.tokenHash, tokenHash)).limit(1)
+      const partnerOrganisationFeatureEnabled = isPartnerOrganisationFeatureEnabled(
+        getServerEnv('OXFORD_PARTNER_ORGANISATIONS_ENABLED'),
+      )
+      let intake: typeof applicationIntakes.$inferSelect | undefined
+      if (partnerOrganisationFeatureEnabled) {
+        const [fullIntake] = await tx.select().from(applicationIntakes)
+          .where(eq(applicationIntakes.tokenHash, tokenHash)).limit(1)
+        intake = fullIntake
+      } else {
+        const [legacyIntake] = await tx.select({
+          id: applicationIntakes.id,
+          reference: applicationIntakes.reference,
+          applicantEmail: applicationIntakes.applicantEmail,
+          applicantEmailFingerprint: applicationIntakes.applicantEmailFingerprint,
+          applicantPiiCiphertext: applicationIntakes.applicantPiiCiphertext,
+          applicantType: applicationIntakes.applicantType,
+          applicantName: applicationIntakes.applicantName,
+          phone: applicationIntakes.phone,
+          category: applicationIntakes.category,
+          assetTypeId: applicationIntakes.assetTypeId,
+          industryNameSnapshot: applicationIntakes.industryNameSnapshot,
+          assetCategoryNameSnapshot: applicationIntakes.assetCategoryNameSnapshot,
+          assetTypeNameSnapshot: applicationIntakes.assetTypeNameSnapshot,
+          financeAmount: applicationIntakes.financeAmount,
+          partnerRegistrationId: applicationIntakes.partnerRegistrationId,
+          creatorUserId: applicationIntakes.creatorUserId,
+          tokenHash: applicationIntakes.tokenHash,
+          tokenExpiresAt: applicationIntakes.tokenExpiresAt,
+          invitationSentAt: applicationIntakes.invitationSentAt,
+          claimedAt: applicationIntakes.claimedAt,
+          revokedAt: applicationIntakes.revokedAt,
+          customerId: applicationIntakes.customerId,
+          applicationId: applicationIntakes.applicationId,
+          status: applicationIntakes.status,
+          createdAt: applicationIntakes.createdAt,
+          updatedAt: applicationIntakes.updatedAt,
+        }).from(applicationIntakes).where(eq(applicationIntakes.tokenHash, tokenHash)).limit(1)
+        intake = legacyIntake
+          ? {
+              ...legacyIntake,
+              partnerOrganisationId: null,
+              partnerBranchId: null,
+              partnerAgentUserId: null,
+            }
+          : undefined
+      }
       if (!intake) throw new Error('This invitation is invalid or has already been used.')
+      const now = new Date()
+      let assistedSession: typeof partnerAssistedSessions.$inferSelect | null = null
+      if (intake.partnerOrganisationId) {
+        const [linkedSession] = await tx.select().from(partnerAssistedSessions)
+          .where(eq(partnerAssistedSessions.intakeId, intake.id))
+          .limit(1)
+          .for('update')
+        if (!linkedSession || linkedSession.status !== 'awaiting_customer' ||
+            linkedSession.organisationId !== intake.partnerOrganisationId ||
+            linkedSession.branchId !== intake.partnerBranchId ||
+            linkedSession.agentUserId !== intake.partnerAgentUserId ||
+            linkedSession.expiresAt <= now) {
+          throw new Error('This partner-assisted application session is no longer available. Ask the partner or Oxford office to start a new invitation.')
+        }
+        const transition = resolvePartnerAssistedSessionTransition({
+          status: linkedSession.status as PartnerAssistedSessionStatus,
+          action: 'customer_verify',
+          actorType: 'customer',
+          actorUserId: identity.userId,
+          agentUserId: linkedSession.agentUserId,
+          customerUserId: null,
+          customerEmailMatches: true,
+          expiresAt: linkedSession.expiresAt,
+          now,
+        })
+        if (!transition.allowed) {
+          throw new Error('The partner-assisted application could not verify this customer session.')
+        }
+        assistedSession = linkedSession
+      }
       const applicant = readIntakeContact(intake)
       const emailMatches = intake.applicantEmailFingerprint
         ? intake.applicantEmailFingerprint === fingerprintApplicantData({ email: identityEmail })
@@ -621,8 +796,13 @@ export const claimOfficeApplicantIntake = createServerFn({ method: 'POST' })
         assetTypeNameSnapshot: intake.assetTypeNameSnapshot,
         referralCode,
         applicationData: {
-          source: intake.partnerRegistrationId ? 'partner_referral_intake' : 'office_intake',
+          source: intake.partnerOrganisationId
+            ? 'partner_organisation_assisted_intake'
+            : intake.partnerRegistrationId ? 'partner_referral_intake' : 'office_intake',
           intakeReference: intake.reference,
+          partnerOrganisationId: intake.partnerOrganisationId,
+          partnerBranchId: intake.partnerBranchId,
+          partnerAgentUserId: intake.partnerAgentUserId,
           piiCiphertext: encryptApplicantData({
             applicantName: applicant.applicantName,
             firstName: intake.applicantType === 'individual' ? nameParts[0] ?? '' : '',
@@ -642,9 +822,11 @@ export const claimOfficeApplicantIntake = createServerFn({ method: 'POST' })
         fromStatus: null,
         toStatus: 'Draft',
         changedBy: account.id,
-        note: intake.partnerRegistrationId
-          ? 'Partner-originated starter intake claimed by the verified applicant.'
-          : 'Office-created application claimed by the verified applicant.',
+        note: intake.partnerOrganisationId
+          ? 'Partner-assisted starter intake claimed by the verified applicant.'
+          : intake.partnerRegistrationId
+            ? 'Legacy partner-originated starter intake claimed by the verified applicant.'
+            : 'Office-created application claimed by the verified applicant.',
       })
       if (referralCode && partnerUserId) {
         await tx.insert(referrals).values({
@@ -677,6 +859,41 @@ export const claimOfficeApplicantIntake = createServerFn({ method: 'POST' })
       )).returning({ id: applicationIntakes.id })
       if (!claimed) throw new Error('This invitation was claimed by another session. Sign in to view your dashboard.')
 
+      if (assistedSession) {
+        const [verified] = await tx.update(partnerAssistedSessions).set({
+          customerUserId: account.id,
+          customerId: customer.id,
+          applicationId: application.id,
+          status: 'customer_verified',
+          verificationMethod: 'verified_oxford_account_email',
+          customerVerifiedAt: now,
+          version: assistedSession.version + 1,
+          updatedAt: now,
+        }).where(and(
+          eq(partnerAssistedSessions.id, assistedSession.id),
+          eq(partnerAssistedSessions.status, 'awaiting_customer'),
+          eq(partnerAssistedSessions.version, assistedSession.version),
+          gt(partnerAssistedSessions.expiresAt, now),
+        )).returning({ id: partnerAssistedSessions.id })
+        if (!verified) throw new Error('This assisted application session changed or expired. Ask the partner to create a new invitation.')
+
+        await tx.insert(partnerAssistedSessionEvents).values({
+          organisationId: assistedSession.organisationId,
+          sessionId: assistedSession.id,
+          eventType: 'customer_verified',
+          actorType: 'customer',
+          actorUserId: account.id,
+          details: {
+            intakeReference: intake.reference,
+            applicationReference: reference,
+            verificationMethod: 'verified_oxford_account_email',
+          },
+          ipAddress: requestIpAddress,
+          userAgent: requestUserAgent,
+          occurredAt: now,
+        })
+      }
+
       await tx.insert(auditEvents).values({
         actorUserId: account.id,
         event: 'application_intake.claimed',
@@ -687,6 +904,9 @@ export const claimOfficeApplicantIntake = createServerFn({ method: 'POST' })
           applicationReference: reference,
           creatorUserId: intake.creatorUserId,
           partnerRegistrationId: intake.partnerRegistrationId,
+          partnerOrganisationId: intake.partnerOrganisationId,
+          partnerBranchId: intake.partnerBranchId,
+          partnerAgentUserId: intake.partnerAgentUserId,
         },
       })
       return { success: true, applicationId: application.id, reference, redirectTo: '/dashboard' }

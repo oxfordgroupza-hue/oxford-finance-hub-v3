@@ -101,7 +101,7 @@ Only after those checks may a one-time baseline attestation be written. It must 
 
 ## 6. Release controls
 
-The migration runner and all new schema migrations must pass automated tests and a successful Cloudflare build before any Preview schema change. The current GitHub Actions runner has failed before starting a job, so there is no current automated validation evidence.
+The migration runner and all new schema migrations must pass automated tests and a successful Cloudflare build before any Preview schema change. The earlier GitHub Actions runner-allocation failure is historical; Cloudflare Workers Builds is now the active CI/CD path. The successful Preview build evidence is recorded in section 13.
 
 Production schema changes, production deployment, DNS changes, secrets changes and live customer data migration remain separate actions requiring explicit approval after Preview acceptance. This document authorises none of them.
 
@@ -228,3 +228,19 @@ This is a release-hardening gap, not proof that a customer-facing vulnerability 
 7. Keep the owner credential out of application runtime and restrict it to controlled migrations and recovery.
 
 No RLS, role, privilege, grant, default-privilege or database setting was changed during this inspection. Do not apply a blanket RLS migration: current server code has not yet been proven to set a reliable per-request database identity context.
+
+
+## 13. Cloudflare Workers Builds CI/CD validation — 2026-12-31
+
+The active CI/CD provider is Cloudflare Workers Builds, not GitHub Actions. The Preview branch push for commit `79a62d9cd4149174a0f71d651b4572271d22c9d7` (`feat: add gated partner organisation management`) completed successfully.
+
+- [VERIFIED] Workers Builds build UUID: `16ec21bc-b694-4ceb-9107-b18583a65df0`; outcome `success`.
+- [VERIFIED] Trigger: `Oxford Finance Hub V3 - Preview Branches`.
+- [VERIFIED] Build command ran Cloudflare Worker type generation, Cloudflare build, TypeScript, full Vitest suite and lint.
+- [VERIFIED] Deploy command completed against `oxford-finance-hub-v3-preview`, not the Production Worker.
+- [VERIFIED] Preview deployment ID: `47102d92-72da-47b8-b198-023885bee009`; deployed version `dfb20078-88b8-48e7-aaf4-2a774099a6e7`, version number 128, 100% traffic.
+- [VERIFIED] The deployed Preview version contains `CONTEXT=cloudflare-preview` and does not contain `OXFORD_PARTNER_ORGANISATIONS_ENABLED`. The new partner organisation feature therefore remains disabled.
+- [VERIFIED] Anonymous smoke requests to the Preview home, login, apply, partner workspace, partner invitation and Office partner-organisation paths completed with expected public responses/redirects. The API route returned 401 without authentication. Private routes remain noindex.
+- [NO CHANGE] Production Worker, Production database, secrets and DNS were not changed.
+
+The build above validates commit `79a62d9` only. Subsequent uncommitted partner-assisted session work is not covered by that build and must pass the complete local test/lint/build suite and a new Cloudflare Workers Builds run before any Preview schema or feature-flag change.

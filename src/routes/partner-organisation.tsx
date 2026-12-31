@@ -8,6 +8,11 @@ import {
   invitePartnerOrganisationMember,
 } from '@/lib/partner-organisation-actions'
 import { managePartnerOrganisationMember } from '@/lib/partner-organisation-member-actions'
+import {
+  cancelPartnerOrganisationAssistedIntake,
+  createPartnerOrganisationAssistedIntake,
+  resendPartnerOrganisationAssistedIntake,
+} from '@/lib/partner-organisation-intake-actions'
 
 export const Route = createFileRoute('/partner-organisation')({
   beforeLoad: async () => {
@@ -58,14 +63,120 @@ function PartnerOrganisationWorkspace() {
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null)
   const [memberReasons, setMemberReasons] = useState<Record<string, string>>({})
   const [memberBranchSelection, setMemberBranchSelection] = useState<Record<string, string[]>>({})
+  const [assistedOrganisationId, setAssistedOrganisationId] = useState('')
+  const [assistedBranchId, setAssistedBranchId] = useState('')
+  const [assistedName, setAssistedName] = useState('')
+  const [assistedEmail, setAssistedEmail] = useState('')
+  const [assistedPhone, setAssistedPhone] = useState('')
+  const [assistedApplicantType, setAssistedApplicantType] = useState<'individual' | 'business'>('individual')
+  const [assistedCategory, setAssistedCategory] = useState<'vehicle' | 'equipment' | 'commercial-asset' | 'other'>('vehicle')
+  const [assistedAssetTypeId, setAssistedAssetTypeId] = useState('')
+  const [assistedBusy, setAssistedBusy] = useState(false)
+  const [assistedResendBusyId, setAssistedResendBusyId] = useState<string | null>(null)
+  const [assistedCancelReasons, setAssistedCancelReasons] = useState<Record<string, string>>({})
+  const [assistedCancelBusyId, setAssistedCancelBusyId] = useState<string | null>(null)
   const organisations = data.available ? data.workspace.organisations : []
   const selectedOrganisation = organisations.find((organisation) => organisation.organisationId === inviteOrganisationId) ??
     organisations.find((organisation) => organisation.capabilities.includes('members.invite')) ??
     organisations[0] ?? null
+  const assistedOrganisation = organisations.find((organisation) => organisation.organisationId === assistedOrganisationId) ??
+    organisations.find((organisation) => organisation.capabilities.includes('assisted_intakes.create')) ??
+    null
+  const assistedAssets = data.available
+    ? data.workspace.assetOptions.filter((asset) => asset.category === assistedCategory)
+    : []
   const allowedInviteRoles = selectedOrganisation?.role === 'organisation_admin'
     ? ['branch_manager', 'sales_agent', 'finance_coordinator', 'read_only'] as const
     : ['sales_agent', 'read_only'] as const
   const effectiveInviteRole = allowedInviteRoles.includes(inviteRole as never) ? inviteRole : allowedInviteRoles[0]
+
+  const createAssistedIntake = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!assistedOrganisation || !assistedOrganisation.capabilities.includes('assisted_intakes.create') ||
+        !assistedBranchId || !assistedAssetTypeId || !assistedName.trim() || !assistedEmail.trim() || assistedBusy) {
+      toast.error('Complete the customer, branch and asset details before sending the invitation.')
+      return
+    }
+    setAssistedBusy(true)
+    try {
+      const result = await createPartnerOrganisationAssistedIntake({
+        data: {
+          organisationId: assistedOrganisation.organisationId,
+          branchId: assistedBranchId,
+          applicantEmail: assistedEmail.trim(),
+          applicantName: assistedName.trim(),
+          phone: assistedPhone.trim(),
+          applicantType: assistedApplicantType,
+          category: assistedCategory,
+          assetTypeId: assistedAssetTypeId,
+        },
+      })
+      toast.success(`Customer invitation queued. Reference: ${result.session.reference}`)
+      setAssistedName('')
+      setAssistedEmail('')
+      setAssistedPhone('')
+      setAssistedAssetTypeId('')
+      await router.invalidate()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The assisted application could not be created.')
+    } finally {
+      setAssistedBusy(false)
+    }
+  }
+
+  const resendAssistedIntake = async (
+    organisation: (typeof organisations)[number],
+    assisted: (typeof organisations)[number]['assistedIntakes'][number],
+  ) => {
+    if (assistedResendBusyId) return
+    setAssistedResendBusyId(assisted.id)
+    try {
+      const result = await resendPartnerOrganisationAssistedIntake({
+        data: {
+          organisationId: organisation.organisationId,
+          sessionId: assisted.id,
+          expectedVersion: assisted.version,
+        },
+      })
+      toast.success(`Customer invitation reissued. Reference: ${result.session.reference}`)
+      await router.invalidate()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The customer invitation could not be reissued.')
+      await router.invalidate()
+    } finally {
+      setAssistedResendBusyId(null)
+    }
+  }
+
+  const cancelAssistedIntake = async (
+    organisation: (typeof organisations)[number],
+    assisted: (typeof organisations)[number]['assistedIntakes'][number],
+  ) => {
+    const reason = assistedCancelReasons[assisted.id] ?? ''
+    if (assistedCancelBusyId || reason.trim().length < 10) {
+      toast.error('Enter a cancellation reason of at least 10 characters.')
+      return
+    }
+    setAssistedCancelBusyId(assisted.id)
+    try {
+      await cancelPartnerOrganisationAssistedIntake({
+        data: {
+          organisationId: organisation.organisationId,
+          sessionId: assisted.id,
+          expectedVersion: assisted.version,
+          reason: reason.trim(),
+        },
+      })
+      toast.success('Assisted application cancelled.')
+      setAssistedCancelReasons((current) => ({ ...current, [assisted.id]: '' }))
+      await router.invalidate()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'The assisted application could not be cancelled.')
+      await router.invalidate()
+    } finally {
+      setAssistedCancelBusyId(null)
+    }
+  }
 
   const manageMember = async (
     organisation: (typeof organisations)[number],
@@ -170,6 +281,154 @@ function PartnerOrganisationWorkspace() {
           </section>
         ) : (
           <section className="space-y-5">
+            {assistedOrganisation?.capabilities.includes('assisted_intakes.create') && (
+              <section className="rounded-sm border border-border bg-card p-6">
+                <h2 className="text-xl">Start an application with a customer</h2>
+                <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+                  Prepare the starter details together. Oxford sends the secure invitation to the customer. The customer must sign in with the invited email, verify their identity, review the application and personally complete every declaration and consent.
+                </p>
+                <form onSubmit={(event) => void createAssistedIntake(event)} className="mt-5 grid gap-4 md:grid-cols-2">
+                  <label className="grid gap-2 text-sm">Partner organisation
+                    <select
+                      value={assistedOrganisation.organisationId}
+                      onChange={(event) => {
+                        setAssistedOrganisationId(event.target.value)
+                        setAssistedBranchId('')
+                      }}
+                      className="rounded-sm border border-border bg-background px-3 py-2"
+                    >
+                      {organisations.filter((organisation) => organisation.capabilities.includes('assisted_intakes.create')).map((organisation) => (
+                        <option key={organisation.organisationId} value={organisation.organisationId}>
+                          {organisation.tradingName || organisation.legalName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">Branch
+                    <select
+                      required
+                      value={assistedBranchId}
+                      onChange={(event) => setAssistedBranchId(event.target.value)}
+                      className="rounded-sm border border-border bg-background px-3 py-2"
+                    >
+                      <option value="">Choose an authorised branch</option>
+                      {assistedOrganisation.branches.map((branch) => (
+                        <option key={branch.id} value={branch.id}>{branch.displayName} ({branch.branchCode})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">Customer full name
+                    <input required minLength={2} maxLength={160} value={assistedName} onChange={(event) => setAssistedName(event.target.value)} className="rounded-sm border border-border bg-background px-3 py-2" />
+                  </label>
+                  <label className="grid gap-2 text-sm">Customer email
+                    <input required type="email" maxLength={254} value={assistedEmail} onChange={(event) => setAssistedEmail(event.target.value)} className="rounded-sm border border-border bg-background px-3 py-2" />
+                  </label>
+                  <label className="grid gap-2 text-sm">Customer phone (optional)
+                    <input maxLength={40} value={assistedPhone} onChange={(event) => setAssistedPhone(event.target.value)} className="rounded-sm border border-border bg-background px-3 py-2" />
+                  </label>
+                  <label className="grid gap-2 text-sm">Applicant type
+                    <select value={assistedApplicantType} onChange={(event) => setAssistedApplicantType(event.target.value as 'individual' | 'business')} className="rounded-sm border border-border bg-background px-3 py-2">
+                      <option value="individual">Individual</option>
+                      <option value="business">Business</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">Finance category
+                    <select value={assistedCategory} onChange={(event) => {
+                      setAssistedCategory(event.target.value as typeof assistedCategory)
+                      setAssistedAssetTypeId('')
+                    }} className="rounded-sm border border-border bg-background px-3 py-2">
+                      <option value="vehicle">Vehicle</option>
+                      <option value="equipment">Equipment</option>
+                      <option value="commercial-asset">Commercial asset</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">Asset / equipment
+                    <select required value={assistedAssetTypeId} onChange={(event) => setAssistedAssetTypeId(event.target.value)} className="rounded-sm border border-border bg-background px-3 py-2">
+                      <option value="">Choose an active catalogue item</option>
+                      {assistedAssets.map((asset) => (
+                        <option key={asset.id} value={asset.id}>{asset.industryName} · {asset.categoryName} · {asset.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="md:col-span-2">
+                    <button type="submit" disabled={assistedBusy || !assistedBranchId || !assistedAssetTypeId || !assistedName.trim() || !assistedEmail.trim()} className="rounded-sm bg-gold px-5 py-2.5 text-sm font-semibold text-black disabled:opacity-50">
+                      {assistedBusy ? 'Preparing secure invitation…' : 'Prepare application and invite customer'}
+                    </button>
+                    <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                      Only starter details are collected here. Identity, financial information, supporting documents and all required consents are completed by the customer through their own verified Oxford account.
+                    </p>
+                  </div>
+                </form>
+
+                <div className="mt-7 border-t border-border pt-5">
+                  <h3 className="text-sm font-semibold">Recent assisted applications</h3>
+                  {assistedOrganisation.assistedIntakes.length === 0 ? (
+                    <p className="mt-2 text-sm text-muted-foreground">No assisted applications have been started in your authorised scope.</p>
+                  ) : (
+                    <div className="mt-3 divide-y divide-border">
+                      {assistedOrganisation.assistedIntakes.map((assisted) => {
+                        const isExpired = assisted.status === 'expired'
+                        const statusLabel = isExpired ? 'invitation expired' : assisted.status.replaceAll('_', ' ')
+                        const canCancel = assistedOrganisation.capabilities.includes('assisted_intakes.create') &&
+                          !isExpired && assisted.status === 'awaiting_customer'
+                        const canResend = assistedOrganisation.capabilities.includes('assisted_intakes.create') &&
+                          (assisted.status === 'awaiting_customer' || isExpired)
+                        const cancelReason = assistedCancelReasons[assisted.id] ?? ''
+                        return (
+                          <div key={assisted.id} className="py-3">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-semibold">{assisted.reference}</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {assisted.branchName} ({assisted.branchCode}) · {assisted.assetName || assisted.category} · {assisted.applicantType}
+                                </p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  Started {new Date(assisted.createdAt).toLocaleString()}
+                                  {assisted.customerVerifiedAt ? ` · Customer verified ${new Date(assisted.customerVerifiedAt).toLocaleString()}` : ''}
+                                  {assisted.submittedAt ? ` · Submitted ${new Date(assisted.submittedAt).toLocaleString()}` : ''}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full border border-border px-2 py-1 text-xs capitalize text-muted-foreground">{statusLabel}</span>
+                                {canResend && (
+                                  <button
+                                    type="button"
+                                    disabled={assistedResendBusyId === assisted.id}
+                                    onClick={() => void resendAssistedIntake(assistedOrganisation, assisted)}
+                                    className="rounded-sm border border-gold/50 px-3 py-1.5 text-xs text-gold disabled:opacity-50"
+                                  >{assistedResendBusyId === assisted.id ? 'Reissuing…' : 'Resend invitation'}</button>
+                                )}
+                              </div>
+                            </div>
+                            {canCancel && (
+                              <div className="mt-3 flex flex-wrap items-end gap-2">
+                                <label className="min-w-56 flex-1 text-xs text-muted-foreground">
+                                  Cancellation reason
+                                  <input
+                                    value={cancelReason}
+                                    maxLength={1000}
+                                    onChange={(event) => setAssistedCancelReasons((current) => ({ ...current, [assisted.id]: event.target.value }))}
+                                    className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-2 text-sm text-foreground"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={assistedCancelBusyId === assisted.id || cancelReason.trim().length < 10}
+                                  onClick={() => void cancelAssistedIntake(assistedOrganisation, assisted)}
+                                  className="rounded-sm border border-red-500/40 px-3 py-2 text-xs text-red-500 disabled:opacity-50"
+                                >{assistedCancelBusyId === assisted.id ? 'Cancelling…' : 'Cancel intake'}</button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
             {selectedOrganisation?.capabilities.includes('members.invite') && (
               <section className="rounded-sm border border-border bg-card p-6">
                 <h2 className="text-xl">Invite partner team member</h2>

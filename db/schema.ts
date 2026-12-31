@@ -414,6 +414,10 @@ export const applicationIntakes = pgTable('application_intakes', {
   check('application_intakes_pii_consistency_check', sql`(${t.applicantPiiCiphertext} is null and ${t.applicantEmailFingerprint} is null) or (${t.applicantPiiCiphertext} is not null and ${t.applicantEmailFingerprint} is not null)`),
   check('application_intakes_pii_envelope_consistency_check', sql`${t.applicantPiiCiphertext} is null or (${t.applicantEmail} is null and ${t.applicantName} is null and ${t.phone} is null)`),
   index('application_intakes_creator_idx').on(t.creatorUserId, t.createdAt),
+  uniqueIndex('application_intakes_partner_organisation_id_uq').on(t.partnerOrganisationId, t.id),
+  uniqueIndex('application_intakes_partner_open_email_uq')
+    .on(t.partnerOrganisationId, t.applicantEmailFingerprint)
+    .where(sql`${t.partnerOrganisationId} is not null and ${t.applicantEmailFingerprint} is not null and ${t.claimedAt} is null and ${t.revokedAt} is null and ${t.status} in ('pending_invitation', 'invitation_sent')`),
   check('application_intakes_status_check', sql`${t.status} in ('pending_invitation', 'invitation_sent', 'claimed', 'expired', 'revoked')`),
   check('application_intakes_claim_consistency_check', sql`(${t.status} = 'claimed' and ${t.claimedAt} is not null and ${t.customerId} is not null and ${t.applicationId} is not null) or (${t.status} <> 'claimed' and ${t.claimedAt} is null and ${t.customerId} is null and ${t.applicationId} is null)`),
 ])
@@ -448,6 +452,91 @@ export const financeApplications = pgTable('finance_applications', {
   index('finance_applications_asset_type_idx').on(t.assetTypeId),
   index('finance_applications_creator_idx').on(t.creatorUserId),
   index('finance_applications_identity_fingerprint_idx').on(t.idNumberFingerprint).where(sql`${t.idNumberFingerprint} is not null`),
+])
+
+/**
+ * A partner-assisted application remains an invitation-backed draft until the
+ * customer signs in with the invited email and submits their own declarations.
+ * The partner agent is attribution, never the applicant or consent authority.
+ */
+export const partnerAssistedSessions = pgTable('partner_assisted_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reference: text('reference').notNull(),
+  organisationId: uuid('organisation_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+  membershipId: uuid('membership_id').notNull(),
+  agentUserId: uuid('agent_user_id').notNull(),
+  intakeId: uuid('intake_id').notNull().references(() => applicationIntakes.id, { onDelete: 'restrict' }),
+  customerUserId: uuid('customer_user_id').references(() => users.id, { onDelete: 'restrict' }),
+  customerId: uuid('customer_id').references(() => customers.id, { onDelete: 'restrict' }),
+  applicationId: uuid('application_id').references(() => financeApplications.id, { onDelete: 'restrict' }),
+  status: text('status').notNull().default('awaiting_customer'),
+  verificationMethod: text('verification_method'),
+  customerVerifiedAt: timestamp('customer_verified_at', { withTimezone: true }),
+  customerConfirmedAt: timestamp('customer_confirmed_at', { withTimezone: true }),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  expiredAt: timestamp('expired_at', { withTimezone: true }),
+  cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  cancellationReason: text('cancellation_reason'),
+  version: integer('version').default(1).notNull(),
+  ...timestamps(),
+}, (t) => [
+  foreignKey({
+    name: 'partner_assisted_sessions_branch_fk',
+    columns: [t.organisationId, t.branchId],
+    foreignColumns: [partnerBranches.organisationId, partnerBranches.id],
+  }).onDelete('restrict'),
+  foreignKey({
+    name: 'partner_assisted_sessions_intake_org_fk',
+    columns: [t.organisationId, t.intakeId],
+    foreignColumns: [applicationIntakes.partnerOrganisationId, applicationIntakes.id],
+  }).onDelete('restrict'),
+  foreignKey({
+    name: 'partner_assisted_sessions_membership_agent_fk',
+    columns: [t.organisationId, t.membershipId, t.agentUserId],
+    foreignColumns: [partnerMemberships.organisationId, partnerMemberships.id, partnerMemberships.userId],
+  }).onDelete('restrict'),
+  check('partner_assisted_sessions_status_check', sql`${t.status} in ('awaiting_customer', 'customer_verified', 'submitted', 'expired', 'cancelled')`),
+  check('partner_assisted_sessions_verification_method_check', sql`${t.verificationMethod} is null or ${t.verificationMethod} in ('verified_oxford_account_email')`),
+  check('partner_assisted_sessions_customer_identity_check', sql`(${t.customerUserId} is null and ${t.customerId} is null and ${t.customerVerifiedAt} is null and ${t.verificationMethod} is null) or (${t.customerUserId} is not null and ${t.customerId} is not null and ${t.customerVerifiedAt} is not null and ${t.verificationMethod} is not null)`),
+  check('partner_assisted_sessions_application_check', sql`${t.status} not in ('customer_verified', 'submitted') or (${t.applicationId} is not null and ${t.customerUserId} is not null and ${t.customerVerifiedAt} is not null)`),
+  check('partner_assisted_sessions_submission_check', sql`(${t.status} = 'submitted' and ${t.customerConfirmedAt} is not null and ${t.submittedAt} is not null and ${t.applicationId} is not null) or (${t.status} <> 'submitted' and ${t.customerConfirmedAt} is null and ${t.submittedAt} is null)`),
+  check('partner_assisted_sessions_expiry_check', sql`(${t.status} = 'expired' and ${t.expiredAt} is not null) or (${t.status} <> 'expired' and ${t.expiredAt} is null)`),
+  check('partner_assisted_sessions_cancellation_check', sql`(${t.status} = 'cancelled' and ${t.cancelledBy} is not null and ${t.cancelledAt} is not null and length(btrim(coalesce(${t.cancellationReason}, ''))) >= 10) or (${t.status} <> 'cancelled' and ${t.cancelledBy} is null and ${t.cancelledAt} is null and ${t.cancellationReason} is null)`),
+  check('partner_assisted_sessions_version_check', sql`${t.version} > 0`),
+  uniqueIndex('partner_assisted_sessions_reference_uq').on(t.reference),
+  uniqueIndex('partner_assisted_sessions_intake_uq').on(t.intakeId),
+  uniqueIndex('partner_assisted_sessions_application_uq').on(t.applicationId).where(sql`${t.applicationId} is not null`),
+  uniqueIndex('partner_assisted_sessions_organisation_id_uq').on(t.organisationId, t.id),
+  index('partner_assisted_sessions_branch_status_idx').on(t.organisationId, t.branchId, t.status, t.createdAt),
+  index('partner_assisted_sessions_agent_idx').on(t.agentUserId, t.status, t.createdAt),
+  index('partner_assisted_sessions_customer_idx').on(t.customerUserId, t.status),
+])
+
+/** Append-only lifecycle evidence; event details must never contain applicant PII or bearer tokens. */
+export const partnerAssistedSessionEvents = pgTable('partner_assisted_session_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  organisationId: uuid('organisation_id').notNull(),
+  sessionId: uuid('session_id').notNull(),
+  eventType: text('event_type').notNull(),
+  actorType: text('actor_type').notNull(),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({
+    name: 'partner_assisted_session_events_session_fk',
+    columns: [t.organisationId, t.sessionId],
+    foreignColumns: [partnerAssistedSessions.organisationId, partnerAssistedSessions.id],
+  }).onDelete('restrict'),
+  check('partner_assisted_session_events_type_check', sql`${t.eventType} in ('created', 'invitation_queued', 'customer_verified', 'application_submitted', 'cancelled', 'expired')`),
+  check('partner_assisted_session_events_actor_check', sql`${t.actorType} in ('partner', 'customer', 'office', 'system')`),
+  index('partner_assisted_session_events_session_time_idx').on(t.sessionId, t.occurredAt),
+  index('partner_assisted_session_events_organisation_time_idx').on(t.organisationId, t.occurredAt),
 ])
 
 export const financeDrafts = pgTable('finance_drafts', {
