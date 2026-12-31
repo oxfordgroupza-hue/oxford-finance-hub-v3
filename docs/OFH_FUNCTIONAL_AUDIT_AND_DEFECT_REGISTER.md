@@ -658,10 +658,52 @@ Impact:
 - Migration generation remains coupled to a legacy-named directory, making future schema work prone to placing new migrations in the wrong location.
 
 Required correction:
-1. Make Cloudflare the explicit default development and build target only after the Cloudflare build and Preview runtime pass acceptance tests.
+1. Keep Cloudflare as the explicit default on this feature branch, then prove it with a successful build and isolated Preview runtime acceptance before treating the default as release-ready.
 2. Preserve and test the Cloudflare database-resolution boundary, or replace it with explicit imports and a static architecture guard.
 3. Inspect the generated Cloudflare Worker bundle to verify that `drizzle-orm/netlify-db` is absent and Hyperdrive-backed `db/cloudflare.ts` is present.
 4. Inventory all database import forms and verify client-side imports resolve to the safe stub.
 5. Establish a migration output and execution path that preserves the existing M2–M27 SQL history without generating new files under the legacy Netlify directory.
 6. Add CI checks for the Cloudflare build, import-boundary integrity and migration-path policy.
 7. Test against isolated Preview infrastructure; do not change production bindings or database URLs as part of this work.
+
+
+### F-031 — No Windows desktop client or installer pipeline exists in the repository
+**Severity:** High (required partner and office delivery channel)  
+**Status:** Confirmed source-tree gap; no desktop implementation or packaging has been built
+
+Evidence:
+- A recursive inventory of the current feature-branch tree found no Tauri, Electron, Wails or other desktop shell configuration, source tree, Windows packaging configuration, installer workflow or EXE artefact.
+- `docs/DUAL_CLIENT_AND_ASSISTED_INTAKE_SPEC.md` explicitly records the desktop client as a design requirement and states that the implementation technology has not yet been selected.
+- The required shared-system acceptance tests (browser-to-desktop continuation, desktop-to-browser continuation, cross-client revocation and shared-record conflict handling) have no desktop implementation to execute.
+
+Impact:
+- Partners and Oxford office staff currently have no repository-backed Windows desktop application. The responsive cloud portal alone does not satisfy the requested desktop EXE requirement.
+- Selecting a desktop shell without checking the existing cookie/session model, Cloudflare Worker API, Windows signing and update distribution could introduce a second identity store, insecure token persistence or unnecessary paid dependencies.
+
+Required correction:
+1. Evaluate an R0 desktop shell, including Tauri, against the existing Cloudflare session/API architecture and supported Windows versions.
+2. Keep the Cloudflare application and Neon database authoritative; desktop must not introduce a separate application database or manual synchronisation.
+3. Implement secure login/session handling, account revocation, file selection/upload, printing/PDF and support diagnostics without persisting applicant PII or tokens in unencrypted local storage.
+4. Establish reproducible Windows x64 build, signing, installation, upgrade, rollback and uninstall procedures. Do not promise offline intake without a separate approved threat model.
+5. Test the same customer, partner, branch, agent and office permissions through browser and desktop clients before release.
+
+### F-032 — No tracked, reproducible Cloudflare migration execution and history mechanism identified
+**Severity:** High (database change safety and recovery)  
+**Status:** Confirmed repository-structure gap; live database migration ledger not inspected
+
+Evidence:
+- The repository contains historical SQL files M2–M27 under `netlify/database/migrations`, plus a separate Supabase private-storage migration.
+- The root Drizzle configuration only defines schema generation output; no tracked Drizzle migration journal, Cloudflare migration runner, ordered migration manifest, checksum ledger or documented repeatable apply/rollback command was identified in the recursive feature-branch tree.
+- The project scripts expose `db:generate` but no Cloudflare database migration apply/status/verify command.
+- The M27 deployment note records a manually applied transaction to an isolated Neon branch, but this does not establish a repeatable migration mechanism for future changes.
+
+Impact:
+- Future partner-organisation, branch, membership and assisted-intake schema changes cannot safely rely on generated SQL alone. Without an authoritative applied-migration ledger and repeatable runner, operators may reapply, skip or misorder schema changes.
+- Moving historical SQL files or generating new migrations into a different folder before reconciling the live database history could create drift or duplicate DDL.
+
+Required correction:
+1. Inspect the isolated Preview database's actual migration metadata and compare it with the tracked M2–M27 SQL history; do not inspect or mutate production.
+2. Define an ordered, checksummed Cloudflare/Neon migration manifest and a repeatable, transactional Preview-only apply/status/verify process.
+3. Preserve the historical SQL files and record any legacy naming/path transition without changing their contents.
+4. Add forward-only migration tests, schema-diff checks, duplicate-application protection and a documented backup/restore checkpoint before any new schema migration.
+5. Do not create or apply M28, or any production migration, until the ledger is reconciled and the migration process passes isolated Preview acceptance.
