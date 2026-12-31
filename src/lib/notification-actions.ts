@@ -7,6 +7,7 @@ import { applicationIntakes, auditEvents, customerPreferences, customers, notifi
 import { getAuthorizationSnapshot } from './auth'
 import { decryptApplicantData } from './pii-crypto.server'
 import { isNotificationRetryEligible } from './notification-retry-policy'
+import { isCurrentPartnerAssistedInvitation } from './partner-assisted-intake'
 import { isNotificationDeliveryEnabled } from './notification-delivery-security'
 import { z } from 'zod'
 
@@ -323,6 +324,29 @@ export const processNotificationQueue = createServerFn({ method: 'POST' }).handl
     if (!claimed) continue
 
     try {
+      if (item.template === 'partner_assisted_application_invitation') {
+        const reference = typeof item.payload?.reference === 'string' ? item.payload.reference : ''
+        const sessionVersion = typeof item.payload?.sessionVersion === 'number' ? item.payload.sessionVersion : Number.NaN
+        const [currentSession] = reference && Number.isInteger(sessionVersion) && sessionVersion > 0
+          ? await db.select({ id: partnerAssistedSessions.id, version: partnerAssistedSessions.version, status: partnerAssistedSessions.status }).from(partnerAssistedSessions).where(and(
+              eq(partnerAssistedSessions.reference, reference),
+              eq(partnerAssistedSessions.version, sessionVersion),
+              eq(partnerAssistedSessions.status, 'awaiting_customer'),
+            )).limit(1)
+          : []
+        if (!currentSession || !isCurrentPartnerAssistedInvitation({
+          expectedVersion: sessionVersion,
+          currentVersion: currentSession.version,
+          currentStatus: currentSession.status as 'awaiting_customer' | 'customer_verified' | 'submitted' | 'expired' | 'cancelled',
+        })) {
+          await db.update(notifications).set({
+            status: 'skipped',
+            lastError: 'This invitation generation has been superseded or is no longer active.',
+            updatedAt: new Date(),
+          }).where(and(eq(notifications.id, item.id), eq(notifications.status, 'processing')))
+          continue
+        }
+      }
       const recipient = await resolveRecipient(item)
       if (getServerEnv('CONTEXT') === 'cloudflare-preview') {
         const allowedRecipient = validEmail(getServerEnv('OXFORD_NOTIFICATION_ADMIN_EMAIL'))

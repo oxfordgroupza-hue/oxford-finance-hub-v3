@@ -10,6 +10,15 @@ export type PartnerAssistedSessionStatus = (typeof partnerAssistedSessionStatuse
 export type PartnerAssistedSessionActor = 'partner' | 'customer' | 'office' | 'system'
 export type PartnerAssistedSessionAction = 'customer_verify' | 'customer_submit' | 'cancel' | 'expire'
 
+export function isCurrentPartnerAssistedInvitation(input: {
+  expectedVersion: number
+  currentVersion: number | null
+  currentStatus: PartnerAssistedSessionStatus | null
+}): boolean {
+  return Number.isInteger(input.expectedVersion) && input.expectedVersion > 0 &&
+    input.currentVersion === input.expectedVersion && input.currentStatus === 'awaiting_customer'
+}
+
 export interface PartnerAssistedSessionTransitionInput {
   status: PartnerAssistedSessionStatus
   action: PartnerAssistedSessionAction

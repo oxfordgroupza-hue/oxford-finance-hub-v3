@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isCurrentPartnerAssistedInvitation,
   resolvePartnerAssistedSessionTransition,
   type PartnerAssistedSessionTransitionInput,
 } from './partner-assisted-intake'
@@ -20,6 +21,16 @@ const base = (
   expiresAt,
   now,
   ...overrides,
+})
+
+describe('partner-assisted invitation generation', () => {
+  it('accepts only the current active invitation generation', () => {
+    expect(isCurrentPartnerAssistedInvitation({ expectedVersion: 2, currentVersion: 2, currentStatus: 'awaiting_customer' })).toBe(true)
+    expect(isCurrentPartnerAssistedInvitation({ expectedVersion: 1, currentVersion: 2, currentStatus: 'awaiting_customer' })).toBe(false)
+    expect(isCurrentPartnerAssistedInvitation({ expectedVersion: 2, currentVersion: 2, currentStatus: 'expired' })).toBe(false)
+    expect(isCurrentPartnerAssistedInvitation({ expectedVersion: 0, currentVersion: 0, currentStatus: 'awaiting_customer' })).toBe(false)
+    expect(isCurrentPartnerAssistedInvitation({ expectedVersion: 2, currentVersion: null, currentStatus: null })).toBe(false)
+  })
 })
 
 describe('partner-assisted session lifecycle', () => {

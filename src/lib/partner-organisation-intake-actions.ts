@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { and, eq, gt, inArray, isNull, lte, ne } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../../db'
 import {
@@ -335,6 +335,7 @@ export const createPartnerOrganisationAssistedIntake = createServerFn({ method: 
             applicantName: data.applicantName,
           }),
           reference,
+          sessionVersion: 1,
           assetDescription: asset.name,
           partnerBusinessName: organisation.tradingName || organisation.legalName,
           partnerBranchName: branch.displayName,
@@ -713,6 +714,27 @@ export const resendPartnerOrganisationAssistedIntake = createServerFn({ method: 
         )).limit(1).for('update')
       if (otherOpen) throw new Error('Another open assisted application already exists for this customer email.')
 
+      const currentVersion = String(assistedSession.version)
+      const [inFlightInvitation] = await tx.select({ id: notifications.id }).from(notifications).where(and(
+        eq(notifications.template, 'partner_assisted_application_invitation'),
+        inArray(notifications.status, ['processing', 'delivery_unknown']),
+        sql`${notifications.payload}->>'reference' = ${assistedSession.reference}`,
+        sql`${notifications.payload}->>'sessionVersion' = ${currentVersion}`,
+      )).limit(1).for('update')
+      if (inFlightInvitation) {
+        throw new Error('The previous invitation is currently being delivered or has an uncertain provider outcome. Reconcile it before issuing a replacement.')
+      }
+
+      await tx.update(notifications).set({
+        status: 'skipped',
+        lastError: 'Superseded by a newer assisted invitation generation before dispatch.',
+        updatedAt: now,
+      }).where(and(
+        eq(notifications.template, 'partner_assisted_application_invitation'),
+        inArray(notifications.status, ['queued', 'failed']),
+        sql`${notifications.payload}->>'reference' = ${assistedSession.reference}`,
+        sql`${notifications.payload}->>'sessionVersion' = ${currentVersion}`,
+      ))
       const applicant = decryptApplicantData(intake.applicantPiiCiphertext)
       const email = typeof applicant.email === 'string' ? applicant.email.trim().toLowerCase() : ''
       const applicantName = typeof applicant.applicantName === 'string' ? applicant.applicantName : ''
@@ -755,6 +777,7 @@ export const resendPartnerOrganisationAssistedIntake = createServerFn({ method: 
             applicantName,
           }),
           reference: assistedSession.reference,
+          sessionVersion: assistedSession.version + 1,
           assetDescription: intake.assetTypeNameSnapshot || 'your selected finance asset',
           partnerBusinessName: organisation.tradingName || organisation.legalName,
           partnerBranchName: branch.displayName,
