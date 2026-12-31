@@ -49,6 +49,22 @@ export function canTransitionApplicationStatus(from: ApplicationStatus, to: Appl
 export const providerDecisions = ['approved', 'declined', 'withdrawn'] as const
 export type ProviderDecision = (typeof providerDecisions)[number]
 
+/**
+ * Keep the finance provider's recorded outcome as durable case history.
+ * A later operational status change must not clear it. Only the transition
+ * that records the provider decision may replace the stored outcome.
+ */
+export function resolveProviderDecision(
+  nextStatus: ApplicationStatus,
+  suppliedDecision: ProviderDecision | undefined,
+  existingDecision: ProviderDecision | null | undefined,
+): ProviderDecision | null {
+  if (nextStatus === 'Provider decision received') {
+    return suppliedDecision ?? existingDecision ?? null
+  }
+  return existingDecision ?? null
+}
+
 export const priorities = ['High', 'Medium', 'Low'] as const
 export type Priority = (typeof priorities)[number]
 
