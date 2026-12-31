@@ -40,7 +40,9 @@ export const loginWithPassword = createServerFn({ method: 'POST' })
     }
     if (record.status !== 'active' || !record.emailVerifiedAt) throw new Error('Your Oxford account is not yet active and email-verified. Use secure account activation or recovery.')
     await db.update(schema.authCredentials).set({ failedAttempts: 0, lockedUntil: null, updatedAt: now }).where(eq(schema.authCredentials.userId, record.userId))
-    await db.update(schema.authSessions).set({ revokedAt: now }).where(and(eq(schema.authSessions.userId, record.userId), isNull(schema.authSessions.revokedAt), gt(schema.authSessions.expiresAt, now)))
+    // Preserve other active sessions: the same user may be signed in on the cloud portal,
+    // mobile browser and Windows desktop client. Each login receives its own opaque session;
+    // logout and password/security recovery revoke sessions through their dedicated paths.
     const token=createOpaqueToken()
     await db.insert(schema.authSessions).values({ userId: record.userId, tokenHash: await hashOpaqueToken(token), expiresAt: new Date(now.getTime()+12*60*60*1000), lastSeenAt: now })
     setCookie('__Host-oxford_session',token,{path:'/',secure:true,httpOnly:true,sameSite:'lax',maxAge:12*60*60})
