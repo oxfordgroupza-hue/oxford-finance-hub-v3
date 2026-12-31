@@ -132,7 +132,8 @@ Target: Neon project `odd-field-47093538`, isolated branch `cloudflare-preview` 
 - [VERIFIED] Key security/application tables were inspected read-only. `application_intakes` has 26 columns including the applicant email fingerprint and encrypted PII envelope; `finance_applications` has 21 columns; `auth_sessions` has 7 columns including `last_seen_at`.
 - [VERIFIED] The M16 application-document cap trigger and function are present in Preview. The function locks the parent application row with `FOR UPDATE`, then counts existing documents and rejects inserts at 20.
 - [NOT VERIFIED] The Preview branch has no migration ledger table. The presence of M16's trigger does not prove a migration ledger records it or establish Production parity.
-- [NOT VERIFIED] A complete column/type/default/constraint/index/function/trigger comparison between all 43 Preview tables and Drizzle source has not yet been completed.
+- [VERIFIED] A read-only column-name comparison was completed across all 43 tables and 432 columns. The comparison expanded the shared Drizzle `timestamps()` mixin into `created_at` and `updated_at`; there were zero missing or extra column names in Preview relative to `db/schema.ts`.
+- [NOT VERIFIED] A complete data-type/nullability/default/constraint-expression/index-definition/function/trigger comparison between all 43 Preview tables and Drizzle source has not yet been completed.
 - [NO CHANGE] All queries in this verification were read-only. No migration, DDL, row mutation or Production inspection was performed.
 
 ### Migration tooling constraint discovered
