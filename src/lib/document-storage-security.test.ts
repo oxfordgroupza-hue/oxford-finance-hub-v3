@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   ALLOWED_DOCUMENT_STORAGE_TYPES,
   EXPECTED_DOCUMENT_BUCKET,
-  isApprovedDeployPreviewRequest,
   isApprovedCloudflarePreviewRequest,
   isApprovedCloudflareProductionRequest,
   isApprovedCloudflareRuntimeRequest,
@@ -18,12 +17,6 @@ const validBucket = {
   allowed_mime_types: [...ALLOWED_DOCUMENT_STORAGE_TYPES],
 }
 
-const previewContext = {
-  site: { id: 'approved-site-id' },
-  deploy: { context: 'deploy-preview' },
-}
-
-const previewUrl = 'https://deploy-preview-27--oxford-finance-hub-v3.netlify.app/.netlify/functions/oxford-api'
 
 describe('private document bucket verification', () => {
   it('accepts only the exact private bucket configuration', () => {
@@ -50,33 +43,6 @@ describe('private document bucket verification', () => {
   })
 })
 
-describe('deploy-preview-only storage gate', () => {
-  it('accepts the approved site and deploy-preview context on a Netlify preview hostname', () => {
-    expect(isApprovedDeployPreviewRequest(previewUrl, previewContext, 'approved-site-id')).toBe(true)
-  })
-
-  it('rejects production context even on the preview hostname', () => {
-    expect(isApprovedDeployPreviewRequest(previewUrl, { ...previewContext, deploy: { context: 'production' } }, 'approved-site-id')).toBe(false)
-  })
-
-  it('rejects an unapproved site ID', () => {
-    expect(isApprovedDeployPreviewRequest(previewUrl, previewContext, 'different-site-id')).toBe(false)
-  })
-
-  it('rejects HTTP preview URLs and nonstandard ports', () => {
-    expect(isApprovedDeployPreviewRequest(previewUrl.replace('https://', 'http://'), previewContext, 'approved-site-id')).toBe(false)
-    expect(isApprovedDeployPreviewRequest(previewUrl.replace('.netlify.app/', '.netlify.app:8443/'), previewContext, 'approved-site-id')).toBe(false)
-  })
-
-  it('rejects a production hostname even if runtime context claims preview', () => {
-    expect(isApprovedDeployPreviewRequest('https://oxford-finance-hub.netlify.app/.netlify/functions/oxford-api', previewContext, 'approved-site-id')).toBe(false)
-  })
-
-  it('rejects malformed URLs and missing site identity', () => {
-    expect(isApprovedDeployPreviewRequest('not a URL', previewContext, 'approved-site-id')).toBe(false)
-    expect(isApprovedDeployPreviewRequest(previewUrl, previewContext, '')).toBe(false)
-  })
-})
 
 
 describe('Cloudflare Worker preview storage gate', () => {
