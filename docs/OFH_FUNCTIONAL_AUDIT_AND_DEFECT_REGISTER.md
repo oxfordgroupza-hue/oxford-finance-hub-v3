@@ -604,3 +604,34 @@ Required correction:
 Release gate:
 - The partner may prepare and assist with an application, but cannot assert customer consent or submit on the customer's behalf without the approved customer confirmation mechanism.
 - No live customer PII collection or production submission should be enabled until the workflow, security model, consent wording and South African compliance requirements have been reviewed and tested.
+
+
+### F-029 — Partner attribution and commercial records are anchored to individual users or registrations, not a durable partner organisation
+**Severity:** High (partner scale, attribution integrity, finance and commission administration)  
+**Status:** Confirmed by schema inspection; migration design required
+
+Evidence:
+- `db/schema.ts`, `referrals`, stores `partner_user_id` as the required partner identity and has no partner organisation or branch reference.
+- `db/schema.ts`, `settlement_records` and `settlement_adjustments`, store `partner_user_id` as the payee/attribution identity. Settlement records also snapshot the partner business name and retain a `partner_registration_id`.
+- `db/schema.ts`, `partner_commercial_terms`, attaches each version of commercial terms to one `partner_registration_id`, rather than to a durable organisation identity.
+- `application_intakes` links to `partner_registration_id`, while the current partner workspace and referral queries use the individual authenticated user.
+- This is consistent with the existing single-user partner design, but it is not sufficient for the required multi-branch organisation with multiple administrators and sales agents.
+
+Impact:
+- A single dealership or supplier with several agents can be represented as several individual partner identities rather than one organisation with accountable users and branches.
+- Attribution, commercial terms, payout visibility, adjustments and reporting can become fragmented when the primary contact changes or when additional agents are added.
+- A future organisation model cannot safely be implemented by changing existing foreign keys in place: historical settlements and referral attribution must remain auditable and must not silently move to a different person or entity.
+- Partner-level reporting and payout controls need a clear distinction between the organisation that earned the referral, the branch/agent who originated it, the authorised payee, and the individual who performed each action.
+
+Required correction:
+1. Introduce a durable partner organisation identity and explicit branch and membership identities.
+2. Add organisation and, where relevant, branch/agent attribution to new referrals, assisted intakes, applications and future settlement records. Keep the originating agent as a separate audit dimension.
+3. Define one approved commercial-terms owner (normally the organisation), with versioned terms and explicit effective dates; do not infer terms from whichever agent happens to be logged in.
+4. Define the payee model explicitly: organisation payee by default, with any exceptional individual payee requiring separately authorised and documented configuration.
+5. Preserve existing `partner_user_id`, `partner_registration_id`, referral codes, settlement snapshots and adjustment links for historical records. Backfill an organisation mapping only after data-quality checks and reconciliation; never rewrite historical payee snapshots or silently reassign a settlement.
+6. Make partner statements and reporting organisation-scoped while retaining agent/branch drill-down for authorised office staff.
+7. Add tests covering multiple agents, multiple branches, staff departure, primary-admin replacement, referral attribution, commercial-terms versioning, settlement ownership, corrections and historical reporting.
+
+Release gate:
+- Do not change or reinterpret historical referral, settlement or adjustment ownership during the migration.
+- No new organisation-level payout or commercial-terms processing until the payee model, permissions, reconciliation and audit trail have been tested against isolated representative data.
