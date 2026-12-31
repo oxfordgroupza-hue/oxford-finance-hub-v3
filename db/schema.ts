@@ -522,7 +522,7 @@ export const partnerAssistedSessionEvents = pgTable('partner_assisted_session_ev
   sessionId: uuid('session_id').notNull(),
   eventType: text('event_type').notNull(),
   actorType: text('actor_type').notNull(),
-  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'restrict' }),
   details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
   ipAddress: text('ip_address'),
   userAgent: text('user_agent'),

@@ -267,6 +267,10 @@ describe('partner organisation schema', () => {
     ]))
     const eventTypeCheck = config(partnerAssistedSessionEvents).checks.find((check) => check.name === 'partner_assisted_session_events_type_check')
     expect(dialect.sqlToQuery(eventTypeCheck!.value as never).sql).toContain('invitation_sent')
+    const actorUserForeignKey = config(partnerAssistedSessionEvents).foreignKeys.find((foreignKey) =>
+      foreignKey.reference().columns.some((column) => column.name === 'actor_user_id'),
+    )
+    expect(actorUserForeignKey?.onDelete).toBe('restrict')
     expect(columnNames(partnerAssistedSessionEvents)).toEqual(expect.arrayContaining([
       'session_id',
       'organisation_id',
