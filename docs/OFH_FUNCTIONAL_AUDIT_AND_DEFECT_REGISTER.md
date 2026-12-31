@@ -738,3 +738,28 @@ Remaining verification:
 3. Do not change production database bindings or production runtime as part of this investigation.
 
 Migration-source inventory: `docs/LEGACY_SQL_MIGRATION_INVENTORY.md` records all 28 historical SQL files and Git blob object IDs. They are not SHA-256 checksums or evidence of database application. Representative inspection confirms mixed transaction styles and dollar-quoted SQL; naive semicolon splitting and blind transaction wrapping are unsafe.
+
+
+### F-034 — Access-control seed command bypasses the Cloudflare database boundary
+**Severity:** High (operational tooling can target the wrong adapter or fail at runtime)  
+**Status:** Source-level defect confirmed; no seed command executed.
+
+Evidence:
+- `package.json` exposes `db:seed:access` as `pnpm dlx tsx scripts/seed-access-control.ts`.
+- `scripts/seed-access-control.ts` statically imports `db` from `../db/index`.
+- `db/index.ts` instantiates Drizzle with `drizzle-orm/netlify-db`.
+- The Cloudflare Vite plugin boundary redirects database imports only during Vite module resolution. The direct `tsx` seed command does not run through Vite and therefore bypasses that boundary.
+- The script is an operational write path: it upserts permissions, system roles and finance products, and replaces role-permission mappings for system roles. It must never be run against an unverified or unintended database target.
+
+Impact:
+- The advertised seed command does not use the Cloudflare Hyperdrive adapter and may fail under the current Cloudflare-first architecture.
+- If operators supply an unintended Netlify database context, it could write seed data to the wrong database.
+- The app's Cloudflare build boundary does not make standalone Node scripts Cloudflare-compatible.
+
+Required correction:
+1. Replace the script's implicit `db/index` dependency with an explicit, environment-selected PostgreSQL connection for a verified isolated Preview target, or a dedicated Cloudflare-compatible administrative operation with strict environment guards.
+2. Require an explicit target identifier and fail closed unless the target is an approved disposable/Preview database. Never infer Production from ambient credentials.
+3. Add dry-run/status output, idempotency tests, role-permission preservation tests and a safety test proving the command cannot connect to Production without a separate explicit release procedure.
+4. Do not run the existing seed command or change any database until its connection target and guardrails have been implemented and verified.
+5. Inventory and retire the unused `src/types/netlify-identity.d.ts` declaration and `@netlify/identity` dependency only after confirming no runtime or type references remain.
+
