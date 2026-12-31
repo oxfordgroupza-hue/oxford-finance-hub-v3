@@ -637,32 +637,30 @@ Release gate:
 - No new organisation-level payout or commercial-terms processing until the payee model, permissions, reconciliation and audit trail have been tested against isolated representative data.
 
 
-### F-030 — Cloudflare-native authentication dynamically imports the legacy Netlify Database module
-**Severity:** Critical (runtime database authority and Cloudflare deployment correctness)  
-**Status:** Confirmed by source inspection; deployment/runtime verification required
+### F-030 — Default database entry point and build configuration remain Netlify-bound; Cloudflare runtime relies on a Vite resolution boundary
+**Severity:** High (build reproducibility and database-adapter isolation)  
+**Status:** Confirmed configuration debt; Cloudflare-specific alias path identified and requires build-artifact verification
 
 Evidence:
 - `db/index.ts` imports `drizzle-orm/netlify-db` and exports a database client created with the Netlify Database adapter.
-- `db/cloudflare.ts` separately defines the Cloudflare Hyperdrive-backed PostgreSQL connection using the `HYPERDRIVE` Worker binding.
-- `src/lib/auth.ts`, including password login, logout, customer registration, password recovery, email verification and authorization snapshot logic, dynamically imports `../../db/index`, not `../../db/cloudflare`.
-- `src/lib/staff-invitation-actions.ts` and other server modules import the database through `../../db`, which resolves to the root `db/index.ts` module under the current TypeScript project layout.
-- The Cloudflare database implementation therefore exists in the repository, but the inspected authentication and invitation paths are wired to the legacy Netlify Database adapter. A separate Cloudflare Vite config does not, by itself, change these module imports.
+- `db/cloudflare.ts` defines the Cloudflare Hyperdrive-backed PostgreSQL connection using the `HYPERDRIVE` Worker binding.
+- `src/lib/auth.ts` dynamically imports `../../db/index` for authentication operations.
+- Unlike the root Vite configuration, `vite.cloudflare.config.ts` defines a pre-resolution plugin named `cloudflare-database-runtime-boundary`. For server-side imports of `../../db` and `../../db/index`, it redirects resolution to `db/cloudflare.ts`; for client-side imports it redirects to `src/lib/db-client-stub.ts`.
+- Therefore, the inspected Cloudflare-specific build has an explicit mechanism intended to prevent the legacy Netlify adapter from entering its runtime graph. The prior claim that Cloudflare authentication necessarily uses the Netlify adapter was too strong and is corrected here.
+- The default `dev` and `build` scripts still invoke the root `vite.config.ts`, which imports the Netlify Vite plugin. The Cloudflare build remains a separate `cf:build` script.
+- Drizzle's root configuration still directs generated migrations to `./netlify/database/migrations`.
 
 Impact:
-- Cloudflare-native authentication may attempt to use the wrong database adapter at runtime instead of the configured Hyperdrive PostgreSQL connection.
-- Preview and production can fail to authenticate, or use an unintended database authority, despite the presence of a Cloudflare database module.
-- This is a deeper defect than the build-script default: changing Vite configuration alone will not repair the runtime database import graph.
-- Authentication, partner provisioning and all protected workflows must be proven to use the same intended Cloudflare/Neon database authority before enabling them.
+- The Cloudflare-specific configuration may route imports correctly, but this has not yet been proven by a successful build and inspection of the generated Worker bundle.
+- The default project commands still select the legacy Netlify configuration, creating a risk that developers or automation validate the wrong runtime.
+- The current Vite plugin boundary is a critical compatibility mechanism: changing import paths or plugin order without tests could bypass it.
+- Migration generation remains coupled to a legacy-named directory, making future schema work prone to placing new migrations in the wrong location.
 
 Required correction:
-1. Inventory every server-side import of `db/index`, `../../db`, `@/../db` or other database entry points, including dynamic imports and generated server bundles.
-2. Establish one explicit Cloudflare database entry point and update Cloudflare runtime modules to import it consistently; avoid relying on an ambiguous barrel module.
-3. Separate any historical Netlify-only adapter behind an explicitly legacy-only entry point, and ensure it cannot enter the Cloudflare build graph.
-4. Reconcile Drizzle schema, migration output and migration runner with the existing M2–M27 SQL history. Preserve historical files as evidence; do not generate new migrations into the legacy directory.
-5. Add a static CI guard that fails if Cloudflare runtime source imports `drizzle-orm/netlify-db` or the legacy database module.
-6. Add Cloudflare Preview integration tests that prove login, registration, invitation, session, authorisation and representative business queries all use the intended Hyperdrive database.
-7. Verify that no production database URL or binding is changed as part of the correction; test against an isolated Preview database first.
-
-Release gate:
-- Do not enable authentication, partner onboarding or customer application submission in Cloudflare until the built Worker import graph and live Preview requests demonstrate that all protected database operations use the intended Cloudflare database.
-- Do not remove historical migration files or perform production migrations as part of this fix.
+1. Make Cloudflare the explicit default development and build target only after the Cloudflare build and Preview runtime pass acceptance tests.
+2. Preserve and test the Cloudflare database-resolution boundary, or replace it with explicit imports and a static architecture guard.
+3. Inspect the generated Cloudflare Worker bundle to verify that `drizzle-orm/netlify-db` is absent and Hyperdrive-backed `db/cloudflare.ts` is present.
+4. Inventory all database import forms and verify client-side imports resolve to the safe stub.
+5. Establish a migration output and execution path that preserves the existing M2–M27 SQL history without generating new files under the legacy Netlify directory.
+6. Add CI checks for the Cloudflare build, import-boundary integrity and migration-path policy.
+7. Test against isolated Preview infrastructure; do not change production bindings or database URLs as part of this work.
