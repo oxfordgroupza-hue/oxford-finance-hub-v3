@@ -310,7 +310,7 @@ This was a read-only inspection. No Preview database statement that changes data
 
 Migration artefact: `db/migrations/20261231_m28_partner_organisations_assisted_intake.sql`.
 
-SHA-256: `B18B0E2FB4E16854E9D70106985E90A03CD1FFDCD938422F86E0D4D603813739`.
+SHA-256: `C06A59AD32EE65992B99BB5B4E07FD1A9D65DB2FE0216F5776F78D4D7423CD7A` (updated after adding the Brevo provider message correlation column).
 
 The migration is forward-only and includes fail-closed preconditions and postconditions. It creates the eight missing partner tables, adds the partner attribution columns and constraints to `application_intakes`, adds the composite `auth_challenges(user_id,id)` key, and installs the assisted-session event constraints, triggers and runtime privilege revocations. It reuses the existing `public.reject_oxford_history_mutation()` trigger function, whose UPDATE/DELETE/TRUNCATE behavior was verified from the Preview catalogue.
 
@@ -347,3 +347,17 @@ Both partner invitation flows use the same delivery-state helper. The email tran
 The delivery transition is also race-safe when a customer accepts the pending invitation before the sender records the provider response: the sender recognises the already accepted/sent state instead of reporting a false delivery failure. A dedicated office reconciliation/resend interface for `delivery_status=unknown` is not yet implemented. This remains a pre-activation operational release gate; staff must not blindly resend an invitation with an unknown provider outcome.
 
 This is a source correction only. It does not activate partner organisation features or enable notification delivery in Preview or Production.
+
+## 19. Provider message correlation for partner invitation reconciliation - 2026-12-31
+
+A further operational gap was identified: the Brevo transactional-email send response contains a `messageId`, which is the provider's correlation key for transactional events, but the partner invitation sender discarded the response body. That prevented reliable provider-log lookup for invitations whose database status update failed after provider acceptance.
+
+The source now parses the successful Brevo response and returns its `messageId`. `partner_invitations.provider_message_id` stores the ID alongside the invitation delivery state. The delivery-state transaction stores it when provider acceptance is recorded; if the status transaction fails after provider acceptance, the fallback `delivery_status=unknown` update retains the ID when the database is available. The acceptance-before-sender-recording race also backfills the ID without changing the accepted state.
+
+The M28 draft now creates `provider_message_id` and its postcondition fails unless the column exists. The schema test asserts that the provider identifier exists and that no bearer-token column is introduced. The email transport test asserts that the provider message ID is returned from a successful response.
+
+An office-only provider-event review panel is now implemented on the Office Partner Organisations page. It lists invitations with `status=pending_delivery` and `delivery_status=unknown`, queries Brevo transactional events by the exact stored message ID, filters the returned events to that ID, and verifies that every matching event belongs to the invited recipient. Returned event text is bounded before display. The panel is read-only: it does not change invitation state or send replacement email.
+
+An empty provider-event response is explicitly treated as inconclusive, not as proof that no message was sent. If no provider message ID was captured, the panel directs staff to a manual provider-log review using recipient and creation time. A recipient mismatch is flagged and must not be reconciled automatically. The pure correlation helper has tests for exact message matching, case-insensitive recipient matching, mismatches, empty results and output bounds.
+
+The final audited operator decision action (confirm provider acceptance or record verified non-acceptance and revoke the pending invitation) is still outstanding. Until that action, its audit trail and negative/race tests are implemented, partner invitation activation remains blocked. No email was sent during testing, and no database migration, feature flag or Production resource was changed.

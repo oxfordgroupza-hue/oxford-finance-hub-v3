@@ -141,7 +141,7 @@ describe('partner organisation schema', () => {
         foreignColumns: ['user_id', 'id'],
       }),
     ]))
-    expect(columnNames(partnerInvitations)).toEqual(expect.arrayContaining(['invited_user_id', 'auth_challenge_id']))
+    expect(columnNames(partnerInvitations)).toEqual(expect.arrayContaining(['invited_user_id', 'auth_challenge_id', 'provider_message_id']))
     expect(columnNames(partnerInvitations)).not.toContain('token')
     expect(columnNames(partnerInvitations)).not.toContain('bearer_token')
   })

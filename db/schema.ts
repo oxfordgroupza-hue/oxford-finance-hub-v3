@@ -317,6 +317,7 @@ export const partnerInvitations = pgTable('partner_invitations', {
   invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
   status: text('status').notNull().default('draft'),
   deliveryStatus: text('delivery_status').notNull().default('not_queued'),
+  providerMessageId: text('provider_message_id'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   sentAt: timestamp('sent_at', { withTimezone: true }),
   acceptedAt: timestamp('accepted_at', { withTimezone: true }),

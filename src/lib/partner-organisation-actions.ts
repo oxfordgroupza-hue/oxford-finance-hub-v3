@@ -29,6 +29,7 @@ import {
   isPartnerInvitationAcceptableState,
 } from './partner-organisation-access'
 import { createOpaqueToken, hashOpaqueToken, hashPassword } from './cloudflare-auth-crypto'
+import { correlatePartnerInvitationEvents } from './partner-invitation-provider-events'
 import {
   OxfordAuthEmailDeliveryError,
   assertOxfordAuthEmailConfigured,
@@ -90,6 +91,7 @@ type PartnerInvitationDeliveryInput = {
 async function recordPartnerInvitationDeliveryOutcome(
   input: PartnerInvitationDeliveryInput,
   outcome: 'sent' | 'failed' | 'unknown',
+  providerMessageId?: string | null,
 ) {
   const now = new Date()
   await db.transaction(async (tx) => {
@@ -97,6 +99,7 @@ async function recordPartnerInvitationDeliveryOutcome(
       const [sent] = await tx.update(partnerInvitations).set({
         status: 'sent',
         deliveryStatus: 'sent',
+        providerMessageId: providerMessageId ?? null,
         sentAt: now,
         updatedAt: now,
       }).where(and(
@@ -107,11 +110,18 @@ async function recordPartnerInvitationDeliveryOutcome(
         const [current] = await tx.select({
           status: partnerInvitations.status,
           deliveryStatus: partnerInvitations.deliveryStatus,
+          providerMessageId: partnerInvitations.providerMessageId,
         }).from(partnerInvitations)
           .where(eq(partnerInvitations.id, input.invitationId))
           .limit(1)
           .for('update')
-        if (current?.deliveryStatus === 'sent' && (current.status === 'sent' || current.status === 'accepted')) return
+        if (current?.deliveryStatus === 'sent' && (current.status === 'sent' || current.status === 'accepted')) {
+          if (providerMessageId && !current.providerMessageId) {
+            await tx.update(partnerInvitations).set({ providerMessageId, updatedAt: now })
+              .where(eq(partnerInvitations.id, input.invitationId))
+          }
+          return
+        }
         throw new Error('The invitation changed before its delivery status could be recorded.')
       }
       await tx.insert(auditEvents).values({
@@ -127,6 +137,7 @@ async function recordPartnerInvitationDeliveryOutcome(
     if (outcome === 'unknown') {
       const [pending] = await tx.update(partnerInvitations).set({
         deliveryStatus: 'unknown',
+        ...(providerMessageId ? { providerMessageId } : {}),
         updatedAt: now,
       }).where(and(
         eq(partnerInvitations.id, input.invitationId),
@@ -182,8 +193,10 @@ async function recordPartnerInvitationDeliveryOutcome(
 }
 
 async function deliverPartnerInvitation(input: PartnerInvitationDeliveryInput) {
+  let providerMessageId: string | null
   try {
-    await sendOxfordAuthEmail({ to: input.email, name: input.name, url: input.url, purpose: 'partner_invitation' })
+    const delivery = await sendOxfordAuthEmail({ to: input.email, name: input.name, url: input.url, purpose: 'partner_invitation' })
+    providerMessageId = delivery.messageId
   } catch (error) {
     const outcome = error instanceof OxfordAuthEmailDeliveryError ? error.deliveryStatus : 'failed'
     await recordPartnerInvitationDeliveryOutcome(input, outcome)
@@ -194,10 +207,10 @@ async function deliverPartnerInvitation(input: PartnerInvitationDeliveryInput) {
   }
 
   try {
-    await recordPartnerInvitationDeliveryOutcome(input, 'sent')
+    await recordPartnerInvitationDeliveryOutcome(input, 'sent', providerMessageId)
   } catch {
     try {
-      await recordPartnerInvitationDeliveryOutcome(input, 'unknown')
+      await recordPartnerInvitationDeliveryOutcome(input, 'unknown', providerMessageId)
     } catch {
       // Keep the original pending invitation and challenge intact if the database is unavailable.
     }
@@ -242,14 +255,97 @@ export const getPartnerOrganisationDirectory = createServerFn({ method: 'GET' })
     .innerJoin(users, eq(partnerMemberships.userId, users.id))
     .orderBy(partnerMemberships.createdAt)
 
+  const unknownInvitationDeliveries = await db.select({
+    id: partnerInvitations.id,
+    organisationId: partnerInvitations.organisationId,
+    organisationTradingName: partnerOrganisations.tradingName,
+    organisationLegalName: partnerOrganisations.legalName,
+    invitedName: users.displayName,
+    email: users.email,
+    role: partnerInvitations.invitedRole,
+    providerMessageId: partnerInvitations.providerMessageId,
+    createdAt: partnerInvitations.createdAt,
+    expiresAt: partnerInvitations.expiresAt,
+  }).from(partnerInvitations)
+    .innerJoin(partnerOrganisations, eq(partnerInvitations.organisationId, partnerOrganisations.id))
+    .innerJoin(users, eq(partnerInvitations.invitedUserId, users.id))
+    .where(and(
+      eq(partnerInvitations.status, 'pending_delivery'),
+      eq(partnerInvitations.deliveryStatus, 'unknown'),
+    ))
+    .orderBy(desc(partnerInvitations.createdAt))
+
   return {
     organisations,
     branches,
     memberships,
+    unknownInvitationDeliveries,
     permissions: session.permissions,
     isSuperAdmin: session.isSuperAdmin,
   }
 })
+
+const inspectPartnerInvitationDeliveryInput = z.object({ invitationId: z.string().uuid() })
+
+/** Read-only provider event lookup; an empty result is never proof that an invitation was not sent. */
+export const inspectPartnerInvitationDelivery = createServerFn({ method: 'GET' })
+  .validator((input: unknown) => inspectPartnerInvitationDeliveryInput.parse(input))
+  .handler(async ({ data }) => {
+    assertPartnerOrganisationFeatureEnabled()
+    await officePermission('partners.approve')
+    const [invitation] = await db.select({
+      id: partnerInvitations.id,
+      email: users.email,
+      providerMessageId: partnerInvitations.providerMessageId,
+      createdAt: partnerInvitations.createdAt,
+    }).from(partnerInvitations)
+      .innerJoin(users, eq(partnerInvitations.invitedUserId, users.id))
+      .where(and(
+        eq(partnerInvitations.id, data.invitationId),
+        eq(partnerInvitations.status, 'pending_delivery'),
+        eq(partnerInvitations.deliveryStatus, 'unknown'),
+      ))
+      .limit(1)
+    if (!invitation) throw new Error('This invitation is no longer awaiting delivery reconciliation.')
+
+    if (!invitation.providerMessageId) {
+      return {
+        status: 'manual_review_required' as const,
+        email: invitation.email,
+        createdAt: invitation.createdAt,
+        events: [],
+      }
+    }
+
+    const apiKey = getServerEnv('BREVO_API_KEY')?.trim()
+    if (!apiKey) throw new Error('Provider event lookup is not configured in this environment.')
+    const query = new URLSearchParams({ messageId: invitation.providerMessageId, days: '90', limit: '50', sort: 'desc' })
+    const response = await fetch(`https://api.brevo.com/v3/smtp/statistics/events?${query.toString()}`, {
+      method: 'GET',
+      headers: { 'api-key': apiKey, accept: 'application/json' },
+    })
+    if (!response.ok) {
+      throw new Error(response.status === 401
+        ? 'The provider rejected the configured credentials. No invitation state was changed.'
+        : `The provider event lookup failed (HTTP ${response.status}). No invitation state was changed.`)
+    }
+    const payload = await response.json().catch(() => null) as {
+      events?: Array<{ messageId?: unknown; email?: unknown; event?: unknown; date?: unknown; reason?: unknown }>
+    } | null
+    const correlated = correlatePartnerInvitationEvents(
+      payload?.events,
+      invitation.providerMessageId,
+      invitation.email,
+    )
+
+    return {
+      status: correlated.status,
+      email: invitation.email,
+      createdAt: invitation.createdAt,
+      providerMessageId: invitation.providerMessageId,
+      events: correlated.events,
+    }
+  })
 
 const createOrganisationInput = z.object({
   legalName: z.string().trim().min(2).max(200),

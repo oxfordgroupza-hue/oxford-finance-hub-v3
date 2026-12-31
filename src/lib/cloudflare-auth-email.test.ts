@@ -121,10 +121,10 @@ describe('Oxford partner invitation email', () => {
     values.OXFORD_NOTIFICATION_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
     values.OXFORD_INITIAL_SUPER_ADMIN_EMAIL = 'oxfordbusinessgroup@outlook.com'
 
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 201 }))
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ messageId: '<test-message@relay.example>' }), { status: 201, headers: { 'content-type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await sendOxfordAuthEmail({
+    const delivery = await sendOxfordAuthEmail({
       to: 'oxfordbusinessgroup@outlook.com',
       name: '<Test Invitee>',
       url: 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/partner-invitation?token=opaque-token',
@@ -138,6 +138,7 @@ describe('Oxford partner invitation email', () => {
     expect(body.subject).toBe('Oxford Finance Hub | Partner organisation invitation')
     expect(body.htmlContent).toContain('Accept your partner organisation invitation')
     expect(body.htmlContent).toContain('sign in with that account before accepting')
+    expect(delivery).toEqual({ messageId: '<test-message@relay.example>' })
     expect(body.htmlContent).toContain('expires after 72 hours')
     expect(body.htmlContent).toContain('&lt;Test Invitee&gt;')
     expect(body.htmlContent).toContain('partner-invitation?token=opaque-token')

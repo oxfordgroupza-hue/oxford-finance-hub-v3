@@ -156,6 +156,7 @@ CREATE TABLE public.partner_invitations (
   invited_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
   status text NOT NULL DEFAULT 'draft',
   delivery_status text NOT NULL DEFAULT 'not_queued',
+  provider_message_id text,
   expires_at timestamptz NOT NULL,
   sent_at timestamptz,
   accepted_at timestamptz,
@@ -271,6 +272,7 @@ REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.partner_assisted_session_events 
 -- Fail closed unless all expected objects and immutability controls are present.
 SELECT 1 / CASE WHEN
   (SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('partner_organisations','partner_branches','partner_memberships','partner_membership_branches','partner_invitations','partner_invitation_branches','partner_assisted_sessions','partner_assisted_session_events')) = 8
+  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='partner_invitations' AND column_name='provider_message_id')
   AND to_regclass('public.auth_challenges_user_id_id_uq') IS NOT NULL
   AND to_regclass('public.application_intakes_partner_organisation_id_uq') IS NOT NULL
   AND to_regclass('public.application_intakes_partner_open_email_uq') IS NOT NULL

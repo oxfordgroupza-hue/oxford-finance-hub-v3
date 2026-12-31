@@ -10,6 +10,7 @@ import {
   decidePartnerOrganisation,
   getPartnerOrganisationDirectory,
   invitePartnerOrganisationAdmin,
+  inspectPartnerInvitationDelivery,
 } from '@/lib/partner-organisation-actions'
 
 type OrganisationType = 'company' | 'sole_proprietor' | 'partnership' | 'trust' | 'non_profit' | 'other'
@@ -66,9 +67,25 @@ function OfficePartnerOrganisationsPage() {
   const [inviteBusy, setInviteBusy] = useState(false)
   const [busyOrganisationId, setBusyOrganisationId] = useState<string | null>(null)
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
+  const [reconciliationBusyId, setReconciliationBusyId] = useState<string | null>(null)
+  const [reconciliationResults, setReconciliationResults] = useState<Record<string, Awaited<ReturnType<typeof inspectPartnerInvitationDelivery>>>>({})
 
   const refresh = async () => {
     await router.invalidate()
+  }
+
+  const inspectDelivery = async (invitationId: string) => {
+    if (reconciliationBusyId) return
+    setReconciliationBusyId(invitationId)
+    try {
+      const result = await inspectPartnerInvitationDelivery({ data: { invitationId } })
+      setReconciliationResults((current) => ({ ...current, [invitationId]: result }))
+      toast.success('Provider records retrieved. Invitation state was not changed.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Provider records could not be retrieved.')
+    } finally {
+      setReconciliationBusyId(null)
+    }
   }
 
   const createOrganisation = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -258,6 +275,68 @@ function OfficePartnerOrganisationsPage() {
                 </div>
               </form>
             </section>
+            )}
+
+            {can('partners.approve') && (
+              <section className="rounded-sm border border-amber-500/30 bg-card p-6">
+                <h2 className="text-xl">Invitation delivery reconciliation</h2>
+                <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+                  These invitations have an uncertain provider outcome. Check the exact Brevo message record before deciding what to do. An empty event search is not proof that an email was not sent; never resend an invitation while its outcome remains uncertain.
+                </p>
+                {data.directory.unknownInvitationDeliveries.length ? (
+                  <div className="mt-5 space-y-3">
+                    {data.directory.unknownInvitationDeliveries.map((invitation) => {
+                      const result = reconciliationResults[invitation.id]
+                      const busy = reconciliationBusyId === invitation.id
+                      return (
+                        <article key={invitation.id} className="rounded-sm border border-border p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <p className="font-medium">{invitation.invitedName || invitation.email}</p>
+                              <p className="mt-1 text-sm text-muted-foreground">{invitation.email}</p>
+                              <p className="mt-1 text-xs text-muted-foreground">
+                                {invitation.organisationTradingName || invitation.organisationLegalName} · {invitation.role.replaceAll('_', ' ')} · Created {new Date(invitation.createdAt).toLocaleString()}
+                              </p>
+                            </div>
+                            <span className="rounded-full border border-amber-500/40 px-3 py-1 text-xs text-amber-200">Delivery unknown</span>
+                          </div>
+                          {invitation.providerMessageId ? (
+                            <p className="mt-3 break-all text-xs text-muted-foreground">Brevo message ID: {invitation.providerMessageId}</p>
+                          ) : (
+                            <p className="mt-3 text-xs text-amber-200">No provider message ID was saved. A manual provider-log review using the recipient and creation time is required.</p>
+                          )}
+                          {invitation.providerMessageId && (
+                            <button type="button" disabled={Boolean(reconciliationBusyId)} onClick={() => void inspectDelivery(invitation.id)} className="mt-3 rounded-sm border border-gold/60 px-4 py-2 text-xs font-semibold text-gold disabled:opacity-50">
+                              {busy ? 'Checking provider records…' : 'Check Brevo events'}
+                            </button>
+                          )}
+                          {result && (
+                            <div className="mt-4 border-t border-border pt-3">
+                              {result.status === 'events_found' && <p className="text-sm font-medium text-foreground">Matching provider events found. Review the event history below; the invitation has not been changed.</p>}
+                              {result.status === 'no_events_found' && <p className="text-sm text-amber-200">No events matched this message ID. This does not prove that no email was sent. Keep the invitation pending and check the provider logs manually.</p>}
+                              {result.status === 'correlation_mismatch' && <p className="text-sm text-red-300">The provider event recipient does not match the invited account. Do not reconcile or resend until investigated.</p>}
+                              {result.status === 'manual_review_required' && <p className="text-sm text-amber-200">No provider message ID is available. Search the provider logs manually using the recipient and creation time before taking action.</p>}
+                              {result.events.length > 0 && (
+                                <ul className="mt-3 space-y-2">
+                                  {result.events.map((event, index) => (
+                                    <li key={`${event.event}-${event.date ?? index}`} className="rounded-sm bg-background p-3 text-xs">
+                                      <p className="font-semibold">{event.event} · {event.date || 'Date unavailable'}</p>
+                                      {event.email && <p className="mt-1 text-muted-foreground">Recipient: {event.email}</p>}
+                                      {event.reason && <p className="mt-1 text-muted-foreground">Provider note: {event.reason}</p>}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-4 text-sm text-muted-foreground">No invitations currently require delivery reconciliation.</p>
+                )}
+              </section>
             )}
 
             {can('partners.edit') && (

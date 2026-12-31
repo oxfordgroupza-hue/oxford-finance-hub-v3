@@ -166,4 +166,6 @@ export async function sendOxfordAuthEmail(input: {
       response.status >= 500 ? 'unknown' : 'failed',
     )
   }
+  const payload = await response.json().catch(() => null) as { messageId?: unknown } | null
+  return { messageId: typeof payload?.messageId === 'string' ? payload.messageId : null }
 }
