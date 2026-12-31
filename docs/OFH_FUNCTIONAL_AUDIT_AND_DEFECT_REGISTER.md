@@ -365,6 +365,7 @@ Evidence:
 - `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
 - The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
 - Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`), `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`), `52899859013` (commit `0ac5551adbf037376c5a20d4c857120cfbacf6d3`) and `52900158956` (commit `767eae7ab49def961c7c361402aaf2fea02646e1`) failed before any job step started. For run `52900158956`, the job record is `completed/failure`, but its step list is empty; no build or test step executed. Earlier runs also reported runner allocation/startup failures (`runner_id: 0` or null). This is runner/workflow startup failure, not a failed build or test.
+- Newest run `52902441218` for commit `376d0676df07161fac07d13c95659164ad527cd5` also completed with failure. Its job `163780188315` has no step list (`steps: null`); the job log endpoint returned 404 because no log artifact was available. No build, typecheck, test or lint step is evidenced by this run.
 
 Impact:
 - Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
