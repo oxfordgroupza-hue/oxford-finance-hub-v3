@@ -1,5 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
-import { and, desc, eq, max } from 'drizzle-orm'
+import { and, desc, eq, inArray, max } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../../db'
 import { auditEvents, financeApplications, partnerCommercialTerms, partnerRegistrations, referrals, settlementAdjustments, settlementRecords, users } from '../../db/schema'
@@ -515,19 +515,20 @@ export const getMyPartnerPayouts = createServerFn({ method: 'GET' }).handler(asy
 
   // Only the signed-in partner's own net figures are returned. No Oxford fee
   // components, gross amounts or other partners' records leave the server.
-  const [confirmed, approvedApplications, adjustments, activeTerms] = await Promise.all([
-    db.select({
-      id: settlementRecords.id,
-      applicationId: settlementRecords.applicationId,
-      settlementReference: settlementRecords.settlementReference,
-      applicationReference: settlementRecords.applicationReferenceSnapshot,
-      partnerNetPayableCents: settlementRecords.partnerNetPayableCents,
-      currency: settlementRecords.currency,
-      settledAt: settlementRecords.settledAt,
-    }).from(settlementRecords)
-      .where(eq(settlementRecords.partnerUserId, session.user.id))
-      .orderBy(desc(settlementRecords.settledAt))
-      .limit(250),
+  const confirmed = await db.select({
+    id: settlementRecords.id,
+    applicationId: settlementRecords.applicationId,
+    settlementReference: settlementRecords.settlementReference,
+    applicationReference: settlementRecords.applicationReferenceSnapshot,
+    partnerNetPayableCents: settlementRecords.partnerNetPayableCents,
+    currency: settlementRecords.currency,
+    settledAt: settlementRecords.settledAt,
+  }).from(settlementRecords)
+    .where(eq(settlementRecords.partnerUserId, session.user.id))
+    .orderBy(desc(settlementRecords.settledAt))
+    .limit(250)
+
+  const [approvedApplications, adjustments, activeTerms] = await Promise.all([
     db.select({
       id: financeApplications.id,
       reference: financeApplications.reference,
@@ -541,16 +542,18 @@ export const getMyPartnerPayouts = createServerFn({ method: 'GET' }).handler(asy
       ))
       .orderBy(desc(financeApplications.updatedAt))
       .limit(250),
-    db.select({
+    confirmed.length === 0 ? Promise.resolve([]) : db.select({
       settlementId: settlementAdjustments.settlementId,
       adjustmentReference: settlementAdjustments.adjustmentReference,
       adjustmentType: settlementAdjustments.adjustmentType,
       partnerNetDeltaCents: settlementAdjustments.partnerNetDeltaCents,
       createdAt: settlementAdjustments.createdAt,
     }).from(settlementAdjustments)
-      .where(eq(settlementAdjustments.partnerUserId, session.user.id))
-      .orderBy(desc(settlementAdjustments.createdAt))
-      .limit(500),
+      .where(and(
+        eq(settlementAdjustments.partnerUserId, session.user.id),
+        inArray(settlementAdjustments.settlementId, confirmed.map((item) => item.id)),
+      ))
+      .orderBy(desc(settlementAdjustments.createdAt)),
     db.select({
       partnerRegistrationId: partnerCommercialTerms.partnerRegistrationId,
       version: partnerCommercialTerms.version,
