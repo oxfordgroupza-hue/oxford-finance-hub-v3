@@ -46,17 +46,17 @@ describe('private document bucket verification', () => {
 
 
 describe('Cloudflare Worker preview storage gate', () => {
-  const cloudflarePreviewUrl = 'https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford'
+  const cloudflarePreviewUrl = 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford'
 
-  it('accepts only the explicitly named stable branch Preview hostnames', () => {
+  it('accepts the stable Cloudflare Worker hostname actually deployed by Workers Builds', () => {
     expect(isApprovedCloudflarePreviewRequest(cloudflarePreviewUrl)).toBe(true)
-    expect(isApprovedCloudflarePreviewRequest('https://recovery-import-verified-baseline-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/')).toBe(true)
-    expect(isApprovedCloudflarePreviewRequest('https://release-v3-production-2026-11-25-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/')).toBe(true)
+    expect(isApprovedCloudflarePreviewRequest('https://recovery-import-verified-baseline-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/')).toBe(false)
+    expect(isApprovedCloudflarePreviewRequest('https://release-v3-production-2026-11-25-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/')).toBe(false)
   })
 
-  it('rejects the previous stale preview hostname', async () => {
+  it('does not reject the actual stable Preview hostname', async () => {
     const { isApprovedCloudflarePreviewRequest } = await import('./document-storage-security')
-    expect(isApprovedCloudflarePreviewRequest('https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford')).toBe(false)
+    expect(isApprovedCloudflarePreviewRequest('https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford')).toBe(true)
   })
 
   it('rejects production, HTTP, credentials and nonstandard ports', async () => {
@@ -70,10 +70,10 @@ describe('Cloudflare Worker preview storage gate', () => {
 
 
 describe('Cloudflare production host gate', () => {
-  const cloudflarePreviewUrl = 'https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford'
+  const cloudflarePreviewUrl = 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford'
 
-  it('accepts the launch reconciliation Preview host', () => {
-    expect(isApprovedCloudflarePreviewRequest('https://launch-v3-reconciled-2026-11-26-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev')).toBe(true)
+  it('accepts the same stable Preview hostname used by the deployment', () => {
+    expect(isApprovedCloudflarePreviewRequest(cloudflarePreviewUrl)).toBe(true)
   })
 
   it('accepts only the canonical HTTPS Finance Hub hostname', () => {
@@ -99,7 +99,7 @@ describe('Cloudflare production host gate', () => {
 
 describe('Cloudflare application intake gate', () => {
   const productionUrl = 'https://finance.oxfordbusinessgroup.co.za/apply'
-  const previewUrl = 'https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/apply'
+  const previewUrl = 'https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/apply'
   const ready = { applicationsEnabled: 'true', piiEncryptionConfigured: true }
 
   it('allows production intake only on the canonical HTTPS Finance Hub host', () => {

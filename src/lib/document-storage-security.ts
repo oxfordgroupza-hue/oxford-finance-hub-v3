@@ -19,10 +19,7 @@ export function isStorageBucketVerified(details: StorageBucketDetails): boolean 
 }
 
 const APPROVED_CLOUDFLARE_PREVIEW_HOSTS = new Set([
-  'work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev',
-  'recovery-import-verified-baseline-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev',
-  'release-v3-production-2026-11-25-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev',
-  'launch-v3-reconciled-2026-11-26-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev',
+  'oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev',
 ])
 
 function isApprovedHttpsHost(requestUrl: string, hostname: string): boolean {
