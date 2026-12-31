@@ -262,3 +262,24 @@ The customer-controlled partner-assisted intake source implementation was commit
 The current implementation is deployed as gated source only. The next release gate is to prepare and review the additive M28 SQL, including composite foreign keys, unique open-intake protection, all status constraints and append-only protection for `partner_assisted_session_events`. Do not apply it or enable the feature flag without explicit approval. After an approved Preview migration, enable notification delivery only with approval and test customer email delivery before end-to-end acceptance.
 
 The current starter flow is not yet live shared-form co-completion. The partner captures limited starter details; the customer verifies their invited email, claims the draft, completes the application and personally submits the declarations and consents. Live onsite co-completion with customer-controlled review and material-change reconfirmation remains a separate implementation phase.
+
+
+## 15. Assisted invitation delivery-state correction - 2026-12-31
+
+A source review found that assisted-intake creation and reissue marked an application intake as invitation_sent immediately after inserting a notification with status queued. This misrepresented delivery, particularly in Preview where notification delivery is disabled.
+
+The source correction now:
+
+- leaves the intake in pending_invitation while its email notification is queued, failed, skipped or awaiting reconciliation;
+- marks it invitation_sent only after Brevo accepts the email and the notification row, intake state and lifecycle event are committed in one database transaction;
+- performs the same intake-state reconciliation when an operator confirms provider delivery for a delivery_unknown notification;
+- records a distinct invitation_sent lifecycle event without applicant PII or bearer tokens;
+- resets reissued invitations to pending_invitation until the newly queued message is actually accepted.
+
+Source files: db/schema.ts, src/lib/partner-organisation-intake-actions.ts, src/lib/notification-actions.ts; schema test updated in src/lib/partner-organisation-schema.test.ts.
+
+Validation: 313 tests across 46 files passed; TypeScript passed; ESLint passed with zero errors and the two existing generated declaration warnings; Cloudflare client and SSR build passed; git diff --check passed.
+
+Migration requirement: M28 must include invitation_sent in the allowed event-type check for partner_assisted_session_events and database-level UPDATE/DELETE/TRUNCATE prevention for that event table. The source schema change is not proof that Preview or Production has this constraint. No SQL migration has been generated or applied, and the partner feature remains disabled.
+
+Additional unresolved edge case: a previously queued invitation can become stale if a partner reissues before the queue processor sends the older message. Before enabling the feature, notification dispatch must bind each queued invitation to the current session version/token generation and suppress superseded messages. This is not yet implemented.

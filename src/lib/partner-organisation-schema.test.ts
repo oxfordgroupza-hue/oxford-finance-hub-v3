@@ -265,6 +265,8 @@ describe('partner organisation schema', () => {
       'partner_assisted_session_events_type_check',
       'partner_assisted_session_events_actor_check',
     ]))
+    const eventTypeCheck = config(partnerAssistedSessionEvents).checks.find((check) => check.name === 'partner_assisted_session_events_type_check')
+    expect(dialect.sqlToQuery(eventTypeCheck!.value as never).sql).toContain('invitation_sent')
     expect(columnNames(partnerAssistedSessionEvents)).toEqual(expect.arrayContaining([
       'session_id',
       'organisation_id',

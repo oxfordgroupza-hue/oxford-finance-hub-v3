@@ -533,7 +533,7 @@ export const partnerAssistedSessionEvents = pgTable('partner_assisted_session_ev
     columns: [t.organisationId, t.sessionId],
     foreignColumns: [partnerAssistedSessions.organisationId, partnerAssistedSessions.id],
   }).onDelete('restrict'),
-  check('partner_assisted_session_events_type_check', sql`${t.eventType} in ('created', 'invitation_queued', 'customer_verified', 'application_submitted', 'cancelled', 'expired')`),
+  check('partner_assisted_session_events_type_check', sql`${t.eventType} in ('created', 'invitation_queued', 'invitation_sent', 'customer_verified', 'application_submitted', 'cancelled', 'expired')`),
   check('partner_assisted_session_events_actor_check', sql`${t.actorType} in ('partner', 'customer', 'office', 'system')`),
   index('partner_assisted_session_events_session_time_idx').on(t.sessionId, t.occurredAt),
   index('partner_assisted_session_events_organisation_time_idx').on(t.organisationId, t.occurredAt),

@@ -1,9 +1,9 @@
 import { getServerEnv } from './server-runtime-env'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { and, desc, eq, inArray, lt } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm'
 import { db } from '../../db'
-import { auditEvents, customerPreferences, customers, notifications, users } from '../../db/schema'
+import { applicationIntakes, auditEvents, customerPreferences, customers, notifications, partnerAssistedSessionEvents, partnerAssistedSessions, users } from '../../db/schema'
 import { getAuthorizationSnapshot } from './auth'
 import { decryptApplicantData } from './pii-crypto.server'
 import { isNotificationRetryEligible } from './notification-retry-policy'
@@ -224,10 +224,36 @@ export const reconcileNotificationDelivery = createServerFn({ method: 'POST' })
         ...(data.outcome === 'confirmed_not_accepted'
           ? [lt(notifications.attempts, 5)]
           : []),
-      )).returning({ id: notifications.id, attempts: notifications.attempts, template: notifications.template })
+      )).returning({ id: notifications.id, attempts: notifications.attempts, template: notifications.template, payload: notifications.payload })
 
       if (!updated) {
         throw new Error('This notification is no longer awaiting reconciliation, or it has reached the automatic attempt limit. Refresh the queue and review its current state.')
+      }
+
+      if (data.outcome === 'confirmed_delivered' && updated.template === 'partner_assisted_application_invitation') {
+        const reference = typeof updated.payload?.reference === 'string' ? updated.payload.reference : ''
+        if (!reference) throw new Error('The assisted invitation reference is missing; delivery cannot be reconciled safely.')
+        const [intake] = await tx.update(applicationIntakes).set({ status: 'invitation_sent', invitationSentAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(applicationIntakes.reference, reference), eq(applicationIntakes.status, 'pending_invitation'), isNull(applicationIntakes.claimedAt), isNull(applicationIntakes.revokedAt)))
+          .returning({ id: applicationIntakes.id })
+        if (!intake) {
+          const [alreadySent] = await tx.select({ id: applicationIntakes.id }).from(applicationIntakes)
+            .where(and(eq(applicationIntakes.reference, reference), eq(applicationIntakes.status, 'invitation_sent'))).limit(1)
+          if (!alreadySent) throw new Error('The assisted intake could not be synchronized after delivery reconciliation.')
+        }
+        if (intake) {
+          const [assistedSession] = await tx.select({ id: partnerAssistedSessions.id, organisationId: partnerAssistedSessions.organisationId })
+            .from(partnerAssistedSessions).where(eq(partnerAssistedSessions.intakeId, intake.id)).limit(1)
+          if (!assistedSession) throw new Error('The assisted session could not be located for delivery reconciliation.')
+          await tx.insert(partnerAssistedSessionEvents).values({
+            organisationId: assistedSession.organisationId,
+            sessionId: assistedSession.id,
+            eventType: 'invitation_sent',
+            actorType: 'system',
+            actorUserId: null,
+            details: { reference, notificationId: updated.id, reconciled: true },
+          })
+        }
       }
 
       await tx.insert(auditEvents).values({
@@ -347,18 +373,37 @@ export const processNotificationQueue = createServerFn({ method: 'POST' }).handl
       // Once Brevo accepts the request, later database/audit failures must not
       // turn this notification back into a retryable failure.
       try {
-        await db.update(notifications).set({
-          status: 'sent',
-          lastError: null,
-          sentAt: new Date(),
-          updatedAt: new Date(),
-        }).where(eq(notifications.id, item.id))
+        await db.transaction(async (tx) => {
+          const [markedSent] = await tx.update(notifications).set({ status: 'sent', lastError: null, sentAt: new Date(), updatedAt: new Date() })
+            .where(and(eq(notifications.id, item.id), eq(notifications.status, 'processing')))
+            .returning({ id: notifications.id })
+          if (!markedSent) throw new Error('The notification processing claim was lost after provider acceptance.')
+          if (item.template === 'partner_assisted_application_invitation') {
+            const reference = typeof item.payload?.reference === 'string' ? item.payload.reference : ''
+            if (!reference) throw new Error('The assisted invitation reference is missing after provider acceptance.')
+            const [intake] = await tx.update(applicationIntakes).set({ status: 'invitation_sent', invitationSentAt: new Date(), updatedAt: new Date() })
+              .where(and(eq(applicationIntakes.reference, reference), eq(applicationIntakes.status, 'pending_invitation'), isNull(applicationIntakes.claimedAt), isNull(applicationIntakes.revokedAt)))
+              .returning({ id: applicationIntakes.id })
+            if (!intake) throw new Error('The assisted intake could not be synchronized after provider acceptance.')
+            const [assistedSession] = await tx.select({ id: partnerAssistedSessions.id, organisationId: partnerAssistedSessions.organisationId })
+              .from(partnerAssistedSessions).where(eq(partnerAssistedSessions.intakeId, intake.id)).limit(1)
+            if (!assistedSession) throw new Error('The assisted session could not be located after provider acceptance.')
+            await tx.insert(partnerAssistedSessionEvents).values({
+              organisationId: assistedSession.organisationId,
+              sessionId: assistedSession.id,
+              eventType: 'invitation_sent',
+              actorType: 'system',
+              actorUserId: null,
+              details: { reference, notificationId: item.id },
+            })
+          }
+        })
       } catch {
         await db.update(notifications).set({
           status: 'delivery_unknown',
-          lastError: 'Brevo accepted the request, but the sent state could not be persisted. Reconcile with Brevo before retrying.',
+          lastError: 'Brevo may have accepted the request, but the notification and assisted-intake delivery state could not be committed together. Reconcile with Brevo before retrying.',
           updatedAt: new Date(),
-        }).where(eq(notifications.id, item.id)).catch(() => undefined)
+        }).where(and(eq(notifications.id, item.id), inArray(notifications.status, ['processing', 'sent']))).catch(() => undefined)
         failed++
         continue
       }

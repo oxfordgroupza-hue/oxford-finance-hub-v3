@@ -345,12 +345,6 @@ export const createPartnerOrganisationAssistedIntake = createServerFn({ method: 
         },
       })
 
-      await tx.update(applicationIntakes).set({
-        status: 'invitation_sent',
-        invitationSentAt: now,
-        updatedAt: now,
-      }).where(eq(applicationIntakes.id, intake.id))
-
       await tx.insert(partnerAssistedSessionEvents).values([
         {
           organisationId: organisation.id,
@@ -729,8 +723,8 @@ export const resendPartnerOrganisationAssistedIntake = createServerFn({ method: 
       await tx.update(applicationIntakes).set({
         tokenHash: hash,
         tokenExpiresAt: expiresAt,
-        status: 'invitation_sent',
-        invitationSentAt: now,
+        status: 'pending_invitation',
+        invitationSentAt: null,
         updatedAt: now,
       }).where(and(
         eq(applicationIntakes.id, intake.id),
