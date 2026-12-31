@@ -691,6 +691,8 @@ Required correction:
 **Severity:** High (database change safety and recovery)  
 **Status:** Schema fingerprint verified against isolated Preview; no migration ledger or repeatable runner exists
 
+Control design and evidence are recorded in [`docs/DATABASE_MIGRATION_CONTROL_PLAN.md`](DATABASE_MIGRATION_CONTROL_PLAN.md). The tracked fingerprint is `scripts/db/preview-schema-fingerprint.sql`; all 25 checks passed on the isolated Preview branch.
+
 Evidence:
 - The repository contains historical SQL files M2–M27 under `netlify/database/migrations`, plus a separate Supabase private-storage migration.
 - The root Drizzle configuration only defines schema generation output; no tracked Drizzle migration journal, Cloudflare migration runner, ordered migration manifest, checksum ledger or documented repeatable apply/rollback command was identified in the recursive feature-branch tree.
