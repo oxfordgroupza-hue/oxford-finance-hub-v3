@@ -815,3 +815,19 @@ Required follow-up:
 - Source files were fetched again after the changes. The helper exists, the office action uses it, and the previous inline decision expression is absent.
 - These are source-level test additions only. The test suite has not been executed. They do not yet exercise the database transaction, notification queue or persisted audit-event payload; integration coverage for those effects remains outstanding.
 - The earlier statement that no provider-decision regression test existed is superseded by these additions. Build/test execution and CI diagnostics remain release gates.
+
+
+## 31 December 2026 — settlement adjustment concurrency correction
+
+Finding:
+- `recordSettlementAdjustment` previously read the immutable settlement and its existing adjustment rows before opening the transaction that inserted a new adjustment.
+- Two concurrent requests could both calculate from the same pre-adjustment state. In particular, a correction and reversal could race: the reversal might calculate against the original settlement rather than the corrected effective balance.
+- The unique indexes prevent duplicate correction or reversal types, but do not by themselves serialise a correction against a reversal because the two types have separate partial unique indexes.
+
+Correction:
+- The action now opens one transaction, locks the parent settlement row with `FOR UPDATE`, reads the adjustment history only after obtaining that lock, calculates the delta from the locked/current history, and inserts both the immutable adjustment and audit event in that same transaction.
+- Added a unit test proving that a reversal after a correction offsets the corrected effective balance.
+- The existing sequence tests continue to cover one correction followed by one reversal and reject duplicate or out-of-order adjustments.
+
+Verification boundary:
+- Source changes were fetched and committed. The tests have not been executed, and no concurrent database integration test has yet been run. Confirm Drizzle-generated SQL and transaction behaviour in a disposable Preview database before production release. No database schema or production data was changed.
