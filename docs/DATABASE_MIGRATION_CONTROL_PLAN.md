@@ -243,4 +243,22 @@ The active CI/CD provider is Cloudflare Workers Builds, not GitHub Actions. The 
 - [VERIFIED] Anonymous smoke requests to the Preview home, login, apply, partner workspace, partner invitation and Office partner-organisation paths completed with expected public responses/redirects. The API route returned 401 without authentication. Private routes remain noindex.
 - [NO CHANGE] Production Worker, Production database, secrets and DNS were not changed.
 
-The build above validates commit `79a62d9` only. Subsequent uncommitted partner-assisted session work is not covered by that build and must pass the complete local test/lint/build suite and a new Cloudflare Workers Builds run before any Preview schema or feature-flag change.
+The follow-on partner-assisted intake implementation and its validation are recorded in section 14. Neither successful build authorises a database migration or feature-flag change.
+
+
+## 14. Partner-assisted intake source implementation and Preview validation - 2026-12-31
+
+The customer-controlled partner-assisted intake source implementation was committed and pushed on branch `feature/partner-assisted-intake-desktop-client-2026-12-30`.
+
+- [VERIFIED] Commit: `f5220060f859f1b00f28a039a0e7466698bbb76f` - `feat: add customer-controlled partner assisted intake`.
+- [VERIFIED] Cloudflare Workers Builds build UUID: `ea7ade0a-0155-44d8-969b-ed40fb1d561f`; outcome `success`.
+- [VERIFIED] Full CI ran Wrangler type generation, Cloudflare build, TypeScript, 46 Vitest files / 313 tests and ESLint. All tests passed; lint reported zero errors and two generated `worker-configuration.d.ts` warnings.
+- [VERIFIED] Preview deployment: `41eb3b58-833f-48db-8086-2f5b356e2438`; version `0bf9e284-3546-4746-9f2c-e9a03ed56214`, version number 129, 100% traffic.
+- [VERIFIED] Preview smoke responses: `/` 200, `/login` 200, `/apply` 200, `/partner-organisation` 307, `/partner-invitation` 307, `/office/partner-organisations` 307, and unauthenticated `/api/oxford-api` 401.
+- [VERIFIED] The Preview version contains `CONTEXT=cloudflare-preview` and `OXFORD_APPLICATIONS_ENABLED=true`. It does not contain `OXFORD_PARTNER_ORGANISATIONS_ENABLED`; the new partner organisation and assisted-intake functionality remains disabled.
+- [VERIFIED] `OXFORD_NOTIFICATION_DELIVERY_ENABLED=false` and `OXFORD_DOCUMENT_UPLOADS_ENABLED=false` in this Preview version. Therefore customer invitation emails will not dispatch and document uploads remain unavailable. The invitation workflow is not ready for end-to-end acceptance until notification delivery is deliberately enabled and tested.
+- [NO CHANGE] No M28 SQL migration, database DDL, data backfill, Preview database change, feature-flag change, Production Worker change, Production database change, secret change or DNS change was made.
+
+The current implementation is deployed as gated source only. The next release gate is to prepare and review the additive M28 SQL, including composite foreign keys, unique open-intake protection, all status constraints and append-only protection for `partner_assisted_session_events`. Do not apply it or enable the feature flag without explicit approval. After an approved Preview migration, enable notification delivery only with approval and test customer email delivery before end-to-end acceptance.
+
+The current starter flow is not yet live shared-form co-completion. The partner captures limited starter details; the customer verifies their invited email, claims the draft, completes the application and personally submits the declarations and consents. Live onsite co-completion with customer-controlled review and material-change reconfirmation remains a separate implementation phase.
