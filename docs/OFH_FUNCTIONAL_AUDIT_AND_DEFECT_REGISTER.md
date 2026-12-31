@@ -658,20 +658,20 @@ Evidence:
 - Unlike the root Vite configuration, `vite.cloudflare.config.ts` defines a pre-resolution plugin named `cloudflare-database-runtime-boundary`. For server-side imports of `../../db` and `../../db/index`, it redirects resolution to `db/cloudflare.ts`; for client-side imports it redirects to `src/lib/db-client-stub.ts`.
 - Therefore, the inspected Cloudflare-specific build has an explicit mechanism intended to prevent the legacy Netlify adapter from entering its runtime graph. The prior claim that Cloudflare authentication necessarily uses the Netlify adapter was too strong and is corrected here.
 - The default `dev` and `build` scripts now explicitly invoke `vite.cloudflare.config.ts`; root `vite.config.ts` re-exports that same Cloudflare configuration. The Netlify Vite plugin is no longer imported by the default build path.
-- Drizzle's root configuration still directs generated migrations to `./netlify/database/migrations`.
+- Drizzle's root configuration previously directed generated migrations to `./netlify/database/migrations`; this feature-branch correction now directs new generation to `./db/migrations`. The historical `netlify/database/migrations` SQL archive remains untouched.
 
 Impact:
 - The Cloudflare configuration may route imports correctly, but this has not yet been proven by a successful build and inspection of the generated Worker bundle.
 - The legacy database adapter remains present in `db/index.ts` and dependency metadata; static and bundle-level guards are still required.
 - The current Vite plugin boundary is a critical compatibility mechanism: changing import paths or plugin order without tests could bypass it.
-- Migration generation remains coupled to a legacy-named directory, making future schema work prone to placing new migrations in the wrong location.
+- The output-path coupling is corrected on this feature branch. Migration execution, baseline reconciliation and CI verification remain separate unresolved controls.
 
 Required correction:
 1. Keep Cloudflare as the explicit default on this feature branch, then prove it with a successful build and isolated Preview runtime acceptance before treating the default as release-ready.
 2. Preserve and test the Cloudflare database-resolution boundary, or replace it with explicit imports and a static architecture guard.
 3. Inspect the generated Cloudflare Worker bundle to verify that `drizzle-orm/netlify-db` is absent and Hyperdrive-backed `db/cloudflare.ts` is present.
 4. Inventory all database import forms and verify client-side imports resolve to the safe stub.
-5. Establish a migration output and execution path that preserves the existing M2–M27 SQL history without generating new files under the legacy Netlify directory.
+5. Keep new Drizzle generation under `./db/migrations`; preserve the historical M2–M27 SQL files under their existing archive path. Do not run a migration generator or apply SQL until the baseline and runner controls are accepted.
 6. Add CI checks for the Cloudflare build, import-boundary integrity and migration-path policy.
 7. Test against isolated Preview infrastructure; do not change production bindings or database URLs as part of this work.
 
