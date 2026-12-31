@@ -12,7 +12,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:seed:access": "pnpm dlx tsx scripts/seed-access-control.ts",
+    "db:seed:access": "node scripts/seed-access-control-disabled.mjs",
     "cf:dev": "vite --config vite.cloudflare.config.ts --port 3001",
     "cf:build": "vite build --config vite.cloudflare.config.ts",
     "cf:preview": "wrangler dev"
@@ -78,4 +78,4 @@
   "engines": {
     "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   }
-}
+}\n
