@@ -720,26 +720,21 @@ Required correction:
 4. Add forward-only migration tests, schema-diff checks, duplicate-application protection and a documented backup/restore checkpoint before any new schema migration.
 5. Do not create or apply M28, or any production migration, until the ledger is reconciled and the migration process passes isolated Preview acceptance.
 
-### F-033 — Cloudflare database client lifecycle and request-level pool amplification require load verification
-**Severity:** Medium (provisional; operational risk not yet reproduced)  
-**Status:** Source-level concern identified; no load test or Worker runtime evidence yet
+### F-033 — Cloudflare database client lifecycle: source pattern aligns with current Hyperdrive guidance
+**Severity:** Low (runtime load evidence remains outstanding)  
+**Status:** The original source-level concern is withdrawn; implementation follows the documented request-scoped client pattern.
 
 Evidence:
-- `db/cloudflare.ts` creates a new `postgres()` client the first time a database operation occurs for each Request object and caches the Drizzle wrapper in a `WeakMap<Request, ...>`.
-- Each request-scoped client is configured with `max: 5` and `idle_timeout: 20`, but the module does not explicitly call the underlying client's `end()` method or expose a request-completion cleanup path.
-- A burst of concurrent requests can therefore create multiple independent client pools instead of reusing one bounded pool per Worker isolate. Whether the 20-second idle timeout and Hyperdrive behaviour keep this within acceptable connection and socket limits has not been measured.
-- The comment that sockets from earlier requests cannot safely be reused is an architectural assumption, not evidence of a measured Cloudflare runtime constraint.
+- `db/cloudflare.ts` creates a new `postgres()` client on the first database operation for each Request object and caches the Drizzle wrapper in a `WeakMap<Request, ...>`. The client is not shared across requests.
+- Client options include `max: 5`, `fetch_types: false` and `prepare: true`.
+- `wrangler.jsonc` enables `nodejs_compat` and sets compatibility date `2026-11-24`.
+- Current Cloudflare Hyperdrive documentation recommends creating a new database client inside each Worker request handler, explains that the client is automatically garbage-collected when the request ends, and says explicit `client.end()` is not required. It warns against global clients reused across requests.
+- Cloudflare's Postgres.js guidance specifically supports `max: 5`, `fetch_types: false` and prepared statements (`prepare: true`); Postgres.js 3.4.5 or later is required. The lockfile currently resolves `postgres@3.4.7`.
+- The source therefore follows the documented lifecycle and driver settings. The prior concern that independent request-scoped clients necessarily create an unsafe persistent pool was not supported by the current Cloudflare guidance.
 
-Impact:
-- Under concurrent partner/customer intake or office workloads, per-request pools may increase connection churn, socket use and latency, and may reduce the benefit of Hyperdrive pooling.
-- Changing to a global client without checking Cloudflare request-context and Hyperdrive guidance could introduce a different class of runtime defect; neither approach should be assumed correct without a representative Worker test.
-
-Required correction:
-1. Verify the current Cloudflare-supported postgres.js + Hyperdrive connection lifecycle for Workers and the exact deployed compatibility date/runtime.
-2. Build an isolated Preview load test covering concurrent reads, writes, slow queries, request completion and isolate reuse; capture connection counts, errors and latency.
-3. Choose and document a bounded pool lifecycle based on that evidence. If request-scoped clients remain necessary, demonstrate that idle cleanup is reliable and concurrency stays within limits.
-4. Add a regression/smoke test for repeated requests and ensure all request-scoped resources have an explicit, tested lifecycle.
-5. Do not change production database bindings or production runtime as part of this investigation.
-
+Remaining verification:
+1. Run a Cloudflare Worker Preview smoke/load test with concurrent requests, slow queries, request completion and isolate reuse; capture errors and latency.
+2. Confirm the built Worker uses the intended Hyperdrive binding and that the resolved Postgres.js version remains compatible.
+3. Do not change production database bindings or production runtime as part of this investigation.
 
 Migration-source inventory: `docs/LEGACY_SQL_MIGRATION_INVENTORY.md` records all 28 historical SQL files and Git blob object IDs. They are not SHA-256 checksums or evidence of database application. Representative inspection confirms mixed transaction styles and dollar-quoted SQL; naive semicolon splitting and blind transaction wrapping are unsafe.
