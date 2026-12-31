@@ -847,3 +847,19 @@ Correction:
 
 Verification boundary:
 - The source update is committed. It has not been typechecked or exercised against Preview data. Add a regression/integration case with more than 500 older adjustment rows and a recent displayed settlement before release.
+
+
+## 31 December 2026 — applicant invitation outbox atomicity correction
+
+Finding:
+- Office-created and partner-created applicant intakes previously inserted a queued email notification and then updated the intake status in separate database operations.
+- If notification insertion succeeded but the status update failed, the catch path reset the intake to `pending_invitation` even though a queued notification already existed. A retry could queue a duplicate invitation. The audit event was also inserted separately, so the caller could receive an error after the invitation and status had already been committed.
+
+Correction:
+- Both creation paths now insert the encrypted notification payload, transition the intake to `invitation_sent`, and insert the corresponding audit event inside one database transaction.
+- A failure rolls back all three operations together; the previously non-transactional helper and reset-to-pending catch path were removed.
+- The existing resend path already performs its token rotation, notification insertion, status transition and audit event in one transaction.
+
+Verification boundary:
+- Source was fetched after the edits; the obsolete helper is absent and the create paths use transactional notification/audit writes.
+- No automated tests or typecheck have run. Add a transaction rollback/failure-injection test and verify the notification worker's retry/idempotency behaviour before production release. Existing intake creation row is still created before the outbox transaction; if that transaction fails, it remains pending and can be safely retried/resubmitted by an office user.
