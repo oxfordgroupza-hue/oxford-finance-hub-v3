@@ -87,5 +87,19 @@
       },
       "workers_dev": true
     }
+  },
+  "vars": {
+    "CONTEXT": "cloudflare-preview",
+    "OXFORD_APPLICATIONS_ENABLED": "true",
+    "SUPABASE_URL": "https://wgcnawtnkblivfirclvz.supabase.co",
+    "SUPABASE_BUCKET": "oxford-customer-documents",
+    "OXFORD_DOCUMENT_UPLOADS_ENABLED": "false",
+    "OXFORD_EMAIL_DELIVERY_ENABLED": "false",
+    "OXFORD_INITIAL_SUPER_ADMIN_BOOTSTRAP_ENABLED": "false",
+    "OXFORD_INITIAL_SUPER_ADMIN_EMAIL": "oxfordbusinessgroup@outlook.com",
+    "OXFORD_NOTIFICATION_ADMIN_EMAIL": "oxfordbusinessgroup@outlook.com",
+    "OXFORD_NOTIFICATION_FROM_EMAIL": "elizeb@oxfordbusinessgroup.co.za",
+    "OXFORD_NOTIFICATION_FROM_NAME": "Oxford Business Group",
+    "OXFORD_NOTIFICATION_DELIVERY_ENABLED": "false"
   }
 }
