@@ -139,3 +139,28 @@ Target: Neon project `odd-field-47093538`, isolated branch `cloudflare-preview` 
 ### Migration tooling constraint discovered
 
 The available Neon `prepare_database_migration` helper explicitly splits migration SQL at every semicolon, including semicolons inside strings and function bodies. It is therefore unsafe for the legacy M2–M27 SQL archive, which includes PL/pgSQL bodies and files with their own transaction boundaries. Do not use that helper to apply the legacy migration archive. Use a disposable branch plus a migration executor that preserves SQL file boundaries and understands PostgreSQL transaction semantics, or execute each vetted file as a complete script through a verified PostgreSQL client.
+
+
+## 10. Preview index and constraint-definition drift — 2026-12-31
+
+A further read-only comparison of the Preview PostgreSQL catalogue with named declarations in `db/schema.ts` found naming and representation differences that must be resolved before using Drizzle-generated migrations as a deployment plan.
+
+### Index observations
+
+- Preview contains 127 indexes in total, including primary-key indexes.
+- Four declared Drizzle index names are absent under those exact names in Preview, but corresponding unique indexes exist with different names and the same indexed column: `settlement_records_reference_uq` vs `settlement_records_settlement_reference_key`; `settlement_adjustments_reference_uq` vs `settlement_adjustments_adjustment_reference_key`; `auth_sessions_token_hash_uq` vs `auth_sessions_token_hash_key`; and `auth_challenges_token_hash_uq` vs `auth_challenges_token_hash_key`.
+- Three additional Preview indexes were found that are not declared by name in `db/schema.ts`: `finance_applications_asset_type_idx`, `finance_applications_creator_idx` and `settlement_adjustments_settlement_idx`. Their definitions are ordinary btree indexes on `asset_type_id`, `creator_user_id`, and `(settlement_id, created_at)` respectively.
+- These are not automatically defects: the renamed unique indexes appear equivalent by key columns, and the additional indexes may support production query patterns. But schema generation could propose unnecessary replacements or omit performance-critical indexes unless the intended source of truth is reconciled.
+
+### Constraint observations
+
+- Several source-declared check constraints exist in Preview under different names but equivalent expressions. Examples include the PBKDF2 algorithm/iteration checks, the two credit-assessment transaction evidence classification checks, and the settlement-adjustment type check.
+- The Drizzle source groups several settlement amount validations into one combined check, while Preview has separate per-column checks for the same amount boundaries. Constraint names and granularity therefore differ even where the effective validation appears equivalent.
+- Preview also contains checks whose complete source equivalence has not yet been established. No constraints were added, dropped or altered during this review.
+
+### Required migration gate
+
+1. Compare normalized index definitions (table, access method, uniqueness, key columns, expressions and predicates), not just names.
+2. Compare check expressions semantically and include foreign-key actions, defaults, nullability, enum labels and function/trigger bodies.
+3. Preserve useful Preview-only indexes and stricter constraints unless an explicit, reviewed decision says otherwise.
+4. Run Drizzle generation only in a disposable local/Preview worktree and inspect the generated SQL for destructive or redundant index/constraint operations. Do not apply it to the shared Preview branch or Production.
