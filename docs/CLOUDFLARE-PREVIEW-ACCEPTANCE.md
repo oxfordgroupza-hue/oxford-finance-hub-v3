@@ -123,3 +123,19 @@ No explicit Neon snapshot schedule was returned for the Preview branch or projec
 - No real applicant documents, customer/partner notifications, WhatsApp, payments, settlements or payouts.
 - Do not merge PR #9, change production Worker/secrets/database, alter `finance.oxfordbusinessgroup.co.za` or DNS, migrate production data, or remove the Netlify fallback without separate explicit approval.
 - Production domain attachment, production feature flags and live applicant processing require separate production cutover approval.
+# Current verification update — 31 December 2026
+
+The current working branch is `feature/partner-assisted-intake-desktop-client-2026-12-30`. The current Preview is the stable Cloudflare Worker at `https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/`; the previous branch-specific hostname and the old Netlify Deploy Preview instructions are historical and must not be used for current testing.
+
+Latest successful Cloudflare Workers Builds run: `a16b4a37-460f-46be-af0a-8d165fa6c627`, commit `eb2b433055ec996708e4face9abaa280c4105d62`, Worker version `a8d8f101-907c-451f-adf4-196d3896b154`. Vite, TypeScript, all 253 tests and ESLint completed successfully (zero lint errors).
+
+The Preview runtime has `CONTEXT=cloudflare-preview`; application intake is enabled for synthetic tests; document uploads and general notification delivery remain disabled. Authentication email delivery is enabled only for the exact allowlisted Oxford test mailbox. No email was sent by the configuration change. Initial Super Administrator bootstrap remains disabled because the isolated Preview database already contains one active, verified Office Super Administrator assignment. The database currently has one user and no partner registrations, application intakes, finance applications or notifications.
+
+Post-deployment smoke checks on 31 December returned HTTP 200 for `/`, `/apply`, `/partners` and `/login`; protected Office/Admin routes redirected to login; the unauthenticated API returned HTTP 401. Preview responses carry `X-Robots-Tag: noindex, nofollow`. The `/apply` wizard renders, but no document-upload input is present.
+
+The next controlled test requires recovery and sign-in to the existing Preview Office account, followed by creation of a synthetic partner organisation and partner user using a separately controlled test mailbox. No credentials or tokens are to be shared in chat. Full authenticated workflow acceptance is still outstanding. Production remains unchanged and the platform is not release-ready.
+
+See `docs/PREVIEW-TEST-GUIDE.md` for the current operator test sequence and safety gates.
+
+---
+

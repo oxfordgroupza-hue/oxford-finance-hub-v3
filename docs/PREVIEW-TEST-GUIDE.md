@@ -1,68 +1,73 @@
-# Oxford Finance Hub V3 — Deploy Preview Test Guide
+﻿# Oxford Finance Hub V3 — Cloudflare Preview Test Guide
 
-**Preview:** https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app/
+**Current Preview:** https://oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/
+**Repository:** `oxfordgroupza-hue/oxford-finance-hub-v3`
+**Working branch:** `feature/partner-assisted-intake-desktop-client-2026-12-30`
+**Deployment platform:** Cloudflare Workers Builds (Preview only)
+**Database:** isolated Neon Preview branch `br-autumn-rain-bgtzmfh8`
+**Production:** unchanged; no production deployment or migration is authorised by this guide.
 
-**Branch:** `fix/v3-desktop-validation-baseline`  
-**PR:** #2 — draft, not merged  
-**Environment:** isolated Netlify Deploy Preview; no production release
+## Current verified baseline — 31 December 2026
 
-## What can be tested now
+- Latest Preview build: `a16b4a37-460f-46be-af0a-8d165fa6c627` — successful.
+- Commit: `eb2b433055ec996708e4face9abaa280c4105d62`.
+- Worker version: `a8d8f101-907c-451f-adf4-196d3896b154`.
+- Vite Cloudflare build and TypeScript checks passed.
+- Automated tests: 253 passed, 0 failed.
+- ESLint completed with 0 errors; generated-type warnings may remain.
+- Public homepage, `/apply`, `/partners` and `/login` returned HTTP 200.
+- `/office/intakes` and `/admin` redirected unauthenticated visitors to `/login`.
+- Unauthenticated `/api/oxford-api` returned HTTP 401.
+- All tested Preview responses included `X-Robots-Tag: noindex, nofollow`.
+- The application wizard renders on `/apply`; document upload inputs are absent.
+- The Preview banner identifies the environment as testing-only on the public homepage and application page.
+- Preview auth email delivery is enabled solely for the allowlisted Oxford test mailbox `oxfordbusinessgroup@outlook.com`. The Brevo key remains a secret binding and was not read.
+- No auth/recovery email has been sent as part of this configuration change. Email sending is not proof of successful delivery until checked in the approved inbox.
 
-1. Open the preview homepage and inspect the public navigation, layout, responsive presentation and page content.
-2. Visit `/solutions`, `/partners`, `/about`, `/contact`, `/privacy`, `/terms`, `/popia` and `/complaints`.
-3. Visit `/demo` and select each of the seven roles. All demo records are fictional. Simulate actions and refresh the page to confirm the local-only timeline resets.
-4. Verify the demo access boundaries:
-   - Customer: own applications only.
-   - Partner: own linked referral only; no applicant-private documents or Oxford fee breakdown.
-   - Customer support: support tickets only; no application or assessment records.
-   - Office staff: applications created by that Office actor.
-   - Application reviewer: assigned applications.
-   - Administrator and Super Administrator: full demo oversight.
+## Current Preview safety controls
 
-## Credit assessment implementation in the current recovery branch
+| Capability | Preview setting |
+|---|---|
+| Application wizard | Enabled for synthetic testing |
+| Authentication email (verification/recovery) | Enabled; exact recipient allowlist enforced |
+| General notification delivery | Disabled |
+| Supporting document uploads | Disabled |
+| Initial Super Administrator bootstrap | Disabled; an existing verified Super Administrator assignment is present |
+| Production deployment/configuration | Not changed |
 
-The Office credit-assessment worksheet now captures separate Individual and Business financial inputs.
+The Preview database currently contains one active, verified Office Super Administrator account. There are no partner registrations, application intakes, finance applications or notifications. Do not create a second Super Administrator or bypass the normal authentication flow.
 
-- Individual: net monthly income, living expenses, existing debt/repayment commitments and proposed monthly instalment.
-- Business: monthly business income/receipts, operating expenses, existing business obligations, proposed monthly instalment, trading history and financial-statement evidence status.
-- Each amount is classified as verified, applicant-declared or independently unverifiable. Only verified inputs enter the arithmetic; the source status and review flags remain in the saved report.
-- Individual disposable income is calculated as verified net income less verified living expenses and existing commitments. Proposed-instalment headroom is shown separately.
-- Business available cash flow is an interim reviewer calculation from verified monthly income less verified operating expenses and existing business obligations. It is not an approved lender formula or automated lending decision.
-- Financial amounts in saved assessment report/version snapshots are encrypted. The scoring rules version is recorded.
-- The 100-point weighting is configurable by the Super Administrator in the assessment rules panel. Saving creates an immutable draft version; activating it records the approver and makes it effective for new reports. Reports preserve the exact rules version and weights used.
-- M20 creates the versioned rules table. No active ruleset is seeded; the initial template weights are not Oxford policy. A Super Administrator must review, save and explicitly approve the first ruleset before reviewers can save reports.
-- Bank-statement reversals are still derived server-side from encrypted transaction candidates and the latest append-only human classifications. More than two verified reversals in the latest three calendar months triggers manual review, never automatic decline.
+## Controlled test sequence
 
-These features are implemented in source and covered by automated tests. Netlify Identity, private-storage verification and PII encryption are now configured in Deploy Preview, and Super Administrator Office directory access has been exercised. Full customer, partner, invitation, document, notification and financial-workflow acceptance remains outstanding. Do not enter real applicant information in this preview.
+1. **Recover and access the existing Preview Office account.** Use `/login` → account recovery for the approved Oxford test mailbox. Confirm the recovery message arrives in that mailbox, complete the one-time recovery link and sign in. Do not share the recovery link or password in chat.
+2. **Verify Office access.** Confirm the Office workspace loads and the signed-in user has the expected Super Administrator permissions. Verify sign-out and that protected routes redirect again.
+3. **Create a synthetic partner organisation.** Use the Office/Admin partner-management workflow. Use a clearly fictional business identity and a separately controlled test mailbox. Do not create a partner by direct SQL or by impersonating an applicant.
+4. **Activate a partner user.** Complete the supported invitation/verification process. Check invitation expiry, token rotation, one-time claim, wrong-email rejection, revocation and audit trail.
+5. **Partner-assisted application intake.** Sign in as the synthetic partner and start an application for a fictional customer. Keep partner identity, staff creator, applicant identity and eventual customer ownership distinct. Capture the customer's consent and authorisation through the supported flow.
+6. **Office processing.** Confirm the intake appears in the Office queue with correct source/partner attribution. Test assignment, status transitions, notes, audit history and role boundaries.
+7. **Applicant completion and claim.** Verify the applicant claims only their own invitation and completes their own application. Confirm that a partner cannot see applicant-private identity, bank or supporting documents.
+8. **Negative tests.** Attempt unauthenticated, wrong-role, cross-partner and cross-customer access. All must be denied server-side, not merely hidden in the UI.
 
-## Intentionally unavailable / not yet accepted
+## Test data and prohibited actions
 
-- `/apply` displays a pause notice. Do not enter or submit real personal, identity, banking or financial information.
-- Netlify Identity is now configured: its settings endpoint returns HTTP 200, email authentication is enabled and email confirmation is required. The unauthenticated user endpoint returns HTTP 401.
-- Super Administrator Office directory access has been exercised in the preview browser. This is not acceptance of all seven role workflows or all direct-function authorization boundaries.
-- Real application submission and document upload remain disabled.
-- Email, WhatsApp and finance-provider delivery have not completed controlled recipient acceptance; do not assume delivery works from configuration alone.
-- Fee calculations, settlement execution and payouts remain gated pending approved commercial/remittance terms and separate release approval.
+- Synthetic identities and fictional businesses only.
+- No real customer identity, bank, income, address or financial documents.
+- Do not enable document uploads until a separate Preview-only approval and upload-security test plan are in place.
+- Do not enable general notification delivery, WhatsApp, lender integrations, settlements or payouts as part of account recovery.
+- Do not insert users, roles, credentials, sessions, partner registrations or applications directly into the database to make a test pass.
+- Never expose passwords, recovery tokens, invitation tokens, API keys or secret values in logs, screenshots or chat.
+- No Production Worker, Production database, DNS, customer data or live application changes.
 
-## Remaining configuration and acceptance work
+## Outstanding acceptance gates
 
-The current preview health endpoint confirms the authoritative Netlify database, configured and verified private storage, and configured PII encryption. Do not rotate or replace these working secrets as part of routine testing. Continue only with isolated synthetic accounts and dummy documents:
+- Controlled recovery email receipt and successful Office login.
+- Authenticated Super Administrator route and server-action verification.
+- A separately controlled second test mailbox for the synthetic partner account.
+- Partner organisation creation, partner user activation and isolation.
+- Partner-assisted intake, customer authorisation/claim and Office processing end-to-end.
+- Full role/ownership matrix, including direct server-function calls.
+- Document upload/download security, private-storage isolation, expiry, retries and cleanup (currently disabled).
+- Controlled general notification delivery and provider retry/reconciliation (currently disabled).
+- Neon backup/restore evidence, accessibility/responsive review, security review and qualified legal review.
 
-1. Complete Customer and Partner signup, email confirmation, login, recovery and sign-out journeys.
-2. Complete invitation create, resend/token rotation, wrong-email, expiry, revocation, one-time claim and concurrent-claim tests.
-3. Complete partner-originated intake, claim, referral ownership and partner-isolation tests.
-4. Complete all eight Individual/Business × finance-category application combinations after a separately approved Deploy Preview-only application flag change.
-5. Complete role-by-role direct-route and direct-function authorization tests.
-6. Complete private document upload/download, cross-customer and cross-partner denial, concurrency and interrupted-operation recovery after a separately approved Deploy Preview-only upload flag change.
-7. Complete controlled notification delivery to an Oxford-owned preview inbox and provider failure/retry tests.
-8. Complete synthetic credit-assessment and settlement-reconciliation tests without executing payments.
-
-Do not enable any feature gate merely to make a test pass. Confirm the test plan and rollback conditions before changing a Deploy Preview flag.
-
-## Release safeguards
-
-- The primary Netlify site URL currently returns 404; no production deploy is published.
-- PR #2 remains unmerged.
-- No production database migration, live application, real document upload, outbound email/WhatsApp, provider submission, settlement or payout has been performed.
-- The private Supabase bucket is not public. Do not add public read policies to make testing easier.
-- Use fictional test records until the security and privacy acceptance checks are complete.
+**Release status: NOT RELEASE READY.** A successful Preview build and public-route smoke test do not constitute business-workflow acceptance. Keep Production unchanged until a separate release review and explicit approval.
