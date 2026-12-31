@@ -750,12 +750,12 @@ Evidence:
 - The former command used unpinned `pnpm dlx tsx`, outside the committed lockfile. That command is no longer exposed.
 - The unsafe standalone seed implementation has been removed from the active script path. The fail-closed replacement is `scripts/seed-access-control-disabled.mjs`.
 - `db/index.ts` instantiates Drizzle with `drizzle-orm/netlify-db`.
-- The Cloudflare Vite plugin boundary redirects database imports only during Vite module resolution. The direct `tsx` seed command does not run through Vite and therefore bypasses that boundary.
-- The script is an operational write path: it upserts permissions, system roles and finance products, and replaces role-permission mappings for system roles. It must never be run against an unverified or unintended database target.
+- The Cloudflare Vite plugin boundary redirects database imports only during Vite module resolution. The removed standalone script bypassed that boundary.
+- The removed implementation was an operational write path: it upserted permissions, system roles and finance products, and replaced role-permission mappings for system roles. The replacement guard performs none of those operations.
 
 Impact:
-- The advertised seed command does not use the Cloudflare Hyperdrive adapter and may fail under the current Cloudflare-first architecture.
-- If operators supply an unintended Netlify database context, it could write seed data to the wrong database.
+- The former advertised seed command did not use the Cloudflare Hyperdrive adapter and could fail under the current Cloudflare-first architecture.
+- The former script's implicit database import did not establish or verify its target database.
 - The app's Cloudflare build boundary does not make standalone Node scripts Cloudflare-compatible.
 
 Required correction:
