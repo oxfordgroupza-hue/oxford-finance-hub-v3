@@ -1,0 +1,104 @@
+# OFH V3 database migration control plan
+
+**Status:** Design and read-only Preview evidence only. No migration ledger has been created and no schema has been changed by this plan.
+
+## 1. Current evidence
+
+Target inspected read-only:
+
+- Neon project: `odd-field-47093538`
+- Isolated branch: `cloudflare-preview` (`br-autumn-rain-bgtzmfh8`)
+- Database: `oxford_finance_hub`
+- Parent branch: `br-noisy-dream-bgrmei47`
+
+The branch contains 44 application tables in the `public` schema, plus database functions and triggers. It includes the expected Cloudflare authentication tables and the finance, partner, referral, settlement, permission and audit domains.
+
+The tracked read-only query `scripts/db/preview-schema-fingerprint.sql` was executed against this exact branch. All 25 sentinel checks passed. They cover the expected structural/selected seed markers from M2, M4, M5, M8–M27, including:
+
+- core application and account tables;
+- reusable referral codes and append-only history triggers;
+- partner self-service permissions;
+- finance catalogue seeds and asset catalogue;
+- office applicant intake;
+- immutable settlements, adjustments and validation;
+- concurrent document cap enforcement;
+- credit assessment reports, transaction evidence and configurable rules;
+- encrypted applicant identity envelope;
+- restricted directory permissions and identity index;
+- support phone search;
+- Cloudflare-native credentials, sessions and challenges.
+
+A read-only search of the non-system database tables found no table whose name indicates a migration journal, migration ledger or Drizzle history. The repository also has no tracked Drizzle journal or Cloudflare migration runner. The historical M2–M27 SQL files are still present under `netlify/database/migrations`; the folder is historical source lineage, not an instruction to use Netlify.
+
+### What this proves — and what it does not
+
+The fingerprint proves the expected sentinels exist in the isolated Preview schema at the time of inspection. It does **not** prove:
+
+- that every historical migration was applied in the exact file order;
+- that every historical SQL file has the same checksum as the file originally applied;
+- that every data-seeding statement ran or that current seed rows have never been edited;
+- that the live schema is an exact match for all of `db/schema.ts`;
+- that production has the same schema.
+
+Do not invent migration history or label an unverified migration as applied.
+
+## 2. Historical migration preservation
+
+1. Treat the M2–M27 SQL files and the separate private-storage migration as immutable historical artefacts.
+2. Generate a SHA-256 manifest from the exact tracked files and commit it alongside the migration-control work.
+3. Do not rewrite, reorder, delete or bulk-relocate the historical SQL files as part of the first implementation.
+4. Keep the old folder name only as a legacy archive path. No Netlify runtime, CLI, hosting or deployment is to be used.
+5. For a genuinely empty database, replay the historical bootstrap sequence in documented dependency order, with per-migration transactional recording. Existing non-empty databases require a separately verified baseline-adoption process instead.
+
+## 3. Target migration ledger
+
+Introduce an Oxford-owned migration ledger in the database, separate from customer and application tables. It must record at least:
+
+- immutable migration identifier;
+- SHA-256 checksum of the exact SQL payload;
+- migration format/version;
+- application timestamp;
+- deployment/environment identifier;
+- source Git commit;
+- execution duration and result;
+- optional baseline attestation metadata.
+
+Required invariants:
+
+- unique migration identifier;
+- checksum mismatch for an already-applied identifier is a hard failure;
+- a transaction-scoped PostgreSQL advisory lock serialises migration runners;
+- schema DDL and the success ledger row commit in the same transaction where PostgreSQL supports transactional DDL;
+- failed migrations roll back without a success row;
+- migration application is forward-only; recovery uses a reviewed corrective migration, not destructive automatic down-migrations;
+- runner refuses an unrecognised database/environment and never targets production by default;
+- logs contain migration IDs and outcomes, never connection strings, credentials, applicant PII or row payloads.
+
+## 4. Baseline adoption for the existing Preview database
+
+The Preview database is not empty. It must not replay M2–M27 over its existing schema.
+
+Before recording a baseline:
+
+1. Produce a canonical schema-only inventory of tables, columns, types, nullability, defaults, constraints, indexes, enum labels, functions and triggers.
+2. Compare that inventory with the expected M2–M27 result and current Drizzle schema. Investigate every unexplained difference.
+3. Generate and review SHA-256 checksums for the tracked historical migration files.
+4. Confirm the Preview branch identity and that it is not the production branch.
+5. Obtain an explicit review of the baseline evidence.
+
+Only after those checks may a one-time baseline attestation be written. It must identify itself as a **verified legacy baseline**, retain the fingerprint and manifest digest, and must not fabricate individual historical applied timestamps. This operation has not been performed.
+
+## 5. New migrations
+
+- New schema changes must be generated and stored in a Cloudflare/Neon-native path, separate from the legacy archive.
+- The Drizzle schema, generated migration, migration ledger and Preview database must be reviewed together.
+- Every migration needs a deterministic identifier, immutable checksum, preconditions, postconditions and a safe failure/retry story.
+- Test new DDL first on a disposable child branch of the isolated Preview branch. Discard the temporary branch after tests; do not merge it into the Preview parent until the migration has been reviewed.
+- Validate forward application, repeat application refusal, checksum mismatch refusal, rollback on failure, lock contention and schema postconditions.
+- No M28 has been created or applied.
+
+## 6. Release controls
+
+The migration runner and all new schema migrations must pass automated tests and a successful Cloudflare build before any Preview schema change. The current GitHub Actions runner has failed before starting a job, so there is no current automated validation evidence.
+
+Production schema changes, production deployment, DNS changes, secrets changes and live customer data migration remain separate actions requiring explicit approval after Preview acceptance. This document authorises none of them.
