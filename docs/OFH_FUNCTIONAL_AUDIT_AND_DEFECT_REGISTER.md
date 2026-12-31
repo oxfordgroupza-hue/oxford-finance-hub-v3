@@ -743,12 +743,12 @@ Migration-source inventory: `docs/LEGACY_SQL_MIGRATION_INVENTORY.md` records all
 
 ### F-034 — Access-control seed command bypasses the Cloudflare database boundary
 **Severity:** High (operational tooling can target the wrong adapter or fail at runtime)  
-**Status:** Source-level defect confirmed; no seed command executed.
+**Status:** Immediate fail-closed mitigation implemented on the isolated feature branch; no seed command or database connection executed. A safe replacement runner is not yet implemented.
 
 Evidence:
-- `package.json` exposes `db:seed:access` as `pnpm dlx tsx scripts/seed-access-control.ts`.
-- The command uses `pnpm dlx tsx` without a pinned package version or a project-local `tsx` dependency, so the executable is fetched outside the committed lockfile and is not reproducible across runs.
-- `scripts/seed-access-control.ts` statically imports `db` from `../db/index`.
+- The former command used `pnpm dlx tsx scripts/seed-access-control.ts`. It has been replaced on this branch with a fail-closed Node guard that exits non-zero without opening a database connection.
+- The former command used unpinned `pnpm dlx tsx`, outside the committed lockfile. That command is no longer exposed.
+- The unsafe standalone seed implementation has been removed from the active script path. The fail-closed replacement is `scripts/seed-access-control-disabled.mjs`.
 - `db/index.ts` instantiates Drizzle with `drizzle-orm/netlify-db`.
 - The Cloudflare Vite plugin boundary redirects database imports only during Vite module resolution. The direct `tsx` seed command does not run through Vite and therefore bypasses that boundary.
 - The script is an operational write path: it upserts permissions, system roles and finance products, and replaces role-permission mappings for system roles. It must never be run against an unverified or unintended database target.
@@ -759,7 +759,7 @@ Impact:
 - The app's Cloudflare build boundary does not make standalone Node scripts Cloudflare-compatible.
 
 Required correction:
-1. Replace the script's implicit `db/index` dependency with an explicit, environment-selected PostgreSQL connection for a verified isolated Preview target, or a dedicated Cloudflare-compatible administrative operation with strict environment guards.
+1. Implement a reviewed, explicit-target Preview-only seed runner or a dedicated Cloudflare-compatible administrative operation. The current guard is a temporary disablement, not a replacement seeding implementation.
 2. Require an explicit target identifier and fail closed unless the target is an approved disposable/Preview database. Never infer Production from ambient credentials.
 3. Add dry-run/status output, idempotency tests, role-permission preservation tests and a safety test proving the command cannot connect to Production without a separate explicit release procedure.
 4. Do not run the existing seed command or change any database until its connection target and guardrails have been implemented and verified.
