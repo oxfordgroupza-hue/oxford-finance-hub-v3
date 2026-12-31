@@ -307,9 +307,14 @@ export const updateApplicationStatus = createServerFn({ method: 'POST' })
           )).limit(1)
         if (!activeAssignment) throw new Error('You can only update applications currently assigned to you.')
       }
+      // A funder's recorded outcome is durable application history. Moving the
+      // application to a later operational status must never erase it.
+      const providerDecision = data.status === 'Provider decision received'
+        ? data.providerDecision ?? application.providerDecision ?? null
+        : application.providerDecision ?? null
       const [updated] = await tx.update(financeApplications).set({
         status: data.status,
-        providerDecision: data.status === 'Provider decision received' ? data.providerDecision ?? null : null,
+        providerDecision,
         updatedAt: new Date(),
       }).where(and(
         eq(financeApplications.id, data.applicationId),
@@ -339,7 +344,7 @@ export const updateApplicationStatus = createServerFn({ method: 'POST' })
           from: application.status,
           to: data.status,
           previousProviderDecision: application.providerDecision ?? null,
-          providerDecision: data.status === 'Provider decision received' ? data.providerDecision ?? null : null,
+          providerDecision,
         },
       })
       return { success: true }
