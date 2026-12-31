@@ -317,35 +317,33 @@ Required correction:
 
 ### F-015 — Netlify preview trust code and tests remain in the active Cloudflare security module
 **Severity:** Medium (configuration drift and security-maintenance risk)  
-**Status:** Confirmed in source; runtime impact not established
+**Status:** Corrected on the isolated feature branch; build and test verification pending
 
 Evidence:
-- `src/lib/document-storage-security.ts` still exports `NetlifyRuntimeContext` and `isApprovedDeployPreviewRequest`, which explicitly trust a Netlify deploy-preview context and `*.netlify.app` hostname.
-- `src/lib/document-storage-security.test.ts` still contains a dedicated Netlify preview-gate test suite and Netlify preview URL fixtures.
-- The same module also contains the Cloudflare preview and production host gates used by current Cloudflare-oriented server workflows.
+- Removed `NetlifyRuntimeContext` and `isApprovedDeployPreviewRequest` from `src/lib/document-storage-security.ts`; Cloudflare preview and production gates remain.
+- Removed the obsolete Netlify preview tests and fixtures from `src/lib/document-storage-security.test.ts`.
+- Deleted the obsolete Netlify preview helper and its standalone test, plus the two legacy Netlify Function entry points and `netlify.toml`. The historical SQL migration archive remains untouched.
+- Caller review confirmed the removed preview helpers were referenced by the deleted Netlify Function entry points; the Cloudflare document API continues to use the shared Cloudflare security gates.
 
 Impact:
-- The active security module and test suite describe two incompatible deployment trust models. This increases the risk of a future caller accidentally reintroducing a prohibited runtime path and makes it harder to establish a single authoritative deployment boundary.
-- The presence of the helper alone does not prove that a live route currently calls it; caller inventory and build/runtime tracing are required before removal.
+- The deleted legacy Function entry points no longer provide an alternate Netlify runtime path in this feature branch. Remaining Netlify package dependencies and the legacy database adapter are tracked separately under F-016.
 
 Required correction:
-- Inventory all imports and callers of the Netlify helper and related types.
-- If no supported caller remains, remove the helper, type, fixtures and obsolete tests in a dedicated change; if a caller remains, migrate it to the Cloudflare runtime gate and prove the equivalent behaviour.
-- Add a repository-level CI guard for active Netlify runtime/deployment dependencies while allowing explicitly labelled historical migration records where needed.
-- Run the full test suite and Cloudflare build after removal. Do not alter production configuration as part of this source change.
+- Add a repository-level CI guard for active Netlify runtime/deployment dependencies while allowing the preserved historical SQL migration archive and migration inventory documentation.
+- Run the full test suite and Cloudflare build after removal. This remains unverified because GitHub Actions has not allocated a runner. Do not alter production configuration as part of this source change.
 
 
 ### F-016 — Legacy database adapter, dependencies and migration output remain in the repository
 **Severity:** High (release architecture / reproducibility)  
-**Status:** Partially corrected: default application commands now select Cloudflare; legacy adapter and migration configuration remain
+**Status:** Partially corrected: Cloudflare is the default; new migration output and legacy Netlify runtime files are corrected/removed; adapter and package dependencies remain
 
 Evidence:
 - `package.json` now routes `dev` and `build` explicitly through `vite.cloudflare.config.ts`; `preview` now uses `wrangler dev`.
 - Root `vite.config.ts` now re-exports the Cloudflare configuration, so ordinary Vite commands no longer select the Netlify Vite plugin.
 - `vite.cloudflare.config.ts` registers `@cloudflare/vite-plugin` and the database resolution boundary.
-- `drizzle.config.ts` still writes generated migrations to `./netlify/database/migrations`.
+- `drizzle.config.ts` now writes newly generated migrations to `./db/migrations`; historical M2–M27 files remain under `netlify/database/migrations` and have not been moved.
 - `db/index.ts` still imports `drizzle-orm/netlify-db`; Cloudflare server imports are intended to be redirected to `db/cloudflare.ts` by the Vite boundary.
-- `package.json` and `pnpm-lock.yaml` still contain legacy Netlify Database, Identity and Vite-plugin dependencies; dependency/import inventory and safe removal remain outstanding.
+- Deleted `netlify.toml`, `netlify/functions/identity.mts`, `netlify/functions/oxford-api.ts`, `src/lib/netlify-preview.ts` and its test. `package.json` and `pnpm-lock.yaml` still contain legacy Netlify Database, Identity and Vite-plugin dependencies; dependency/import inventory and safe removal remain outstanding.
 
 Impact:
 - Default development/build/preview commands now select Cloudflare, but the legacy adapter remains in source and dependency metadata, and migration generation still targets a legacy-named directory.
@@ -365,7 +363,7 @@ Required correction:
 Evidence:
 - `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
 - The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
-- Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`) and latest run `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`) all failed before any job step started. The latest job record confirms `runner_id: 0`, an empty runner name, zero steps and a 17-second lifetime. This is runner allocation/startup failure, not a failed build or test.
+- Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`) and latest runs `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`) and `52899859013` (commit `0ac5551adbf037376c5a20d4c857120cfbacf6d3`) failed before any job step started. The latest job record confirms `runner_id: 0`, an empty runner name and zero steps; no build or test step executed. This is runner allocation/startup failure, not a failed build or test.
 
 Impact:
 - Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
