@@ -363,7 +363,7 @@ Required correction:
 Evidence:
 - `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
 - The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
-- Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`) and latest runs `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`) and `52899859013` (commit `0ac5551adbf037376c5a20d4c857120cfbacf6d3`) failed before any job step started. The latest job record confirms `runner_id: 0`, an empty runner name and zero steps; no build or test step executed. This is runner allocation/startup failure, not a failed build or test.
+- Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`), `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`), `52899859013` (commit `0ac5551adbf037376c5a20d4c857120cfbacf6d3`) and `52900158956` (commit `767eae7ab49def961c7c361402aaf2fea02646e1`) failed before any job step started. For run `52900158956`, the job record is `completed/failure`, but its step list is empty; no build or test step executed. Earlier runs also reported runner allocation/startup failures (`runner_id: 0` or null). This is runner/workflow startup failure, not a failed build or test.
 
 Impact:
 - Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
