@@ -197,41 +197,38 @@ export const createOfficeApplicantIntake = createServerFn({ method: 'POST' })
       status: 'pending_invitation',
     }).returning({ id: applicationIntakes.id })
 
-    try {
-      await queueInvitation({
-        recipient: email,
-        reference,
-        applicantName: data.applicantName,
-        assetDescription,
-        partnerBusinessName: partner?.businessName ?? '',
-        url: invitationUrl(token, invitationOrigin),
-        expiresAt,
+    await db.transaction(async (tx) => {
+      await tx.insert(notifications).values({
+        channel: 'email',
+        template: 'office_applicant_invitation',
+        status: 'queued',
+        payload: {
+          applicantPiiEnvelope: encryptApplicantData({ recipient: email, applicantName: data.applicantName }),
+          reference,
+          assetDescription,
+          partnerBusinessName: partner?.businessName ?? '',
+          invitationEnvelope: encryptApplicantData({ invitationUrl: invitationUrl(token, invitationOrigin) }),
+          expiresAt: expiresAt.toISOString(),
+        },
       })
-      await db.update(applicationIntakes).set({
+      await tx.update(applicationIntakes).set({
         status: 'invitation_sent',
         invitationSentAt: new Date(),
         updatedAt: new Date(),
       }).where(eq(applicationIntakes.id, intake.id))
-    } catch (error) {
-      await db.update(applicationIntakes).set({
-        status: 'pending_invitation',
-        updatedAt: new Date(),
-      }).where(eq(applicationIntakes.id, intake.id))
-      throw error
-    }
-
-    await db.insert(auditEvents).values({
-      actorUserId: session.user.id,
-      event: 'application_intake.created',
-      resource: 'application_intake',
-      resourceId: intake.id,
-      details: {
-        reference,
-        recipientDomain: email.split('@')[1] ?? '',
-        applicantType: data.applicantType,
-        category: data.category,
-        partnerRegistrationId: partner?.id ?? null,
-      },
+      await tx.insert(auditEvents).values({
+        actorUserId: session.user.id,
+        event: 'application_intake.created',
+        resource: 'application_intake',
+        resourceId: intake.id,
+        details: {
+          reference,
+          recipientDomain: email.split('@')[1] ?? '',
+          applicantType: data.applicantType,
+          category: data.category,
+          partnerRegistrationId: partner?.id ?? null,
+        },
+      })
     })
     return { success: true, intakeId: intake.id, reference }
   })
@@ -313,44 +310,41 @@ export const createPartnerApplicantIntake = createServerFn({ method: 'POST' })
     }).returning({ id: applicationIntakes.id })
     if (!intake) throw new Error('The applicant referral intake could not be created.')
 
-    try {
-      await queueInvitation({
-        recipient: email,
-        reference,
-        applicantName: data.applicantName,
-        assetDescription: asset.name,
-        partnerBusinessName: partner.businessName,
-        url: invitationUrl(token, invitationOrigin),
-        expiresAt,
+    await db.transaction(async (tx) => {
+      await tx.insert(notifications).values({
+        channel: 'email',
+        template: 'office_applicant_invitation',
+        status: 'queued',
+        payload: {
+          applicantPiiEnvelope: encryptApplicantData({ recipient: email, applicantName: data.applicantName }),
+          reference,
+          assetDescription: asset.name,
+          partnerBusinessName: partner.businessName,
+          invitationEnvelope: encryptApplicantData({ invitationUrl: invitationUrl(token, invitationOrigin) }),
+          expiresAt: expiresAt.toISOString(),
+        },
       })
-      await db.update(applicationIntakes).set({
+      await tx.update(applicationIntakes).set({
         status: 'invitation_sent',
         invitationSentAt: new Date(),
         updatedAt: new Date(),
       }).where(eq(applicationIntakes.id, intake.id))
-    } catch (error) {
-      await db.update(applicationIntakes).set({
-        status: 'pending_invitation',
-        updatedAt: new Date(),
-      }).where(eq(applicationIntakes.id, intake.id))
-      throw error
-    }
-
-    await db.insert(auditEvents).values({
-      actorUserId: session.user.id,
-      event: 'application_intake.partner_created',
-      resource: 'application_intake',
-      resourceId: intake.id,
-      details: {
-        reference,
-        partnerRegistrationId: partner.id,
-        recipientDomain: email.split('@')[1] ?? '',
-        applicantType: data.applicantType,
-        category: data.category,
-        assetTypeId: asset.id,
-        source: 'partner_referral',
-        applicantSensitiveInformationCollected: false,
-      },
+      await tx.insert(auditEvents).values({
+        actorUserId: session.user.id,
+        event: 'application_intake.partner_created',
+        resource: 'application_intake',
+        resourceId: intake.id,
+        details: {
+          reference,
+          partnerRegistrationId: partner.id,
+          recipientDomain: email.split('@')[1] ?? '',
+          applicantType: data.applicantType,
+          category: data.category,
+          assetTypeId: asset.id,
+          source: 'partner_referral',
+          applicantSensitiveInformationCollected: false,
+        },
+      })
     })
     return { success: true, intakeId: intake.id, reference, invitationExpiresAt: expiresAt.toISOString() }
   })
