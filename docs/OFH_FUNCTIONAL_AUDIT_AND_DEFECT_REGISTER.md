@@ -689,13 +689,13 @@ Required correction:
 
 ### F-032 — No tracked, reproducible Cloudflare migration execution and history mechanism identified
 **Severity:** High (database change safety and recovery)  
-**Status:** Confirmed repository-structure gap; live database migration ledger not inspected
+**Status:** Confirmed in repository and isolated Preview database; no migration ledger table found
 
 Evidence:
 - The repository contains historical SQL files M2–M27 under `netlify/database/migrations`, plus a separate Supabase private-storage migration.
 - The root Drizzle configuration only defines schema generation output; no tracked Drizzle migration journal, Cloudflare migration runner, ordered migration manifest, checksum ledger or documented repeatable apply/rollback command was identified in the recursive feature-branch tree.
 - The project scripts expose `db:generate` but no Cloudflare database migration apply/status/verify command.
-- The M27 deployment note records a manually applied transaction to an isolated Neon branch, but this does not establish a repeatable migration mechanism for future changes.
+- A read-only catalog query against the isolated Neon Preview branch `br-autumn-rain-bgtzmfh8` (`oxford_finance_hub`) returned no non-system tables with names matching migration, drizzle or journal. The M27 deployment note records a manually applied transaction to this isolated branch, but no corresponding migration ledger table was found.
 
 Impact:
 - Future partner-organisation, branch, membership and assisted-intake schema changes cannot safely rely on generated SQL alone. Without an authoritative applied-migration ledger and repeatable runner, operators may reapply, skip or misorder schema changes.
