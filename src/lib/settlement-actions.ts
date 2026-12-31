@@ -57,53 +57,58 @@ export const recordSettlementAdjustment = createServerFn({ method: 'POST' })
       throw new Error('Only a Super Administrator may reverse or correct a confirmed settlement.')
     }
 
-    const [original] = await db.select().from(settlementRecords)
-      .where(eq(settlementRecords.id, data.settlementId)).limit(1)
-    if (!original) throw new Error('The confirmed settlement could not be found.')
-
-    const existing = await db.select().from(settlementAdjustments)
-      .where(eq(settlementAdjustments.settlementId, original.id))
-    assertSettlementAdjustmentSequence(
-      existing.map((item) => item.adjustmentType as 'reversal' | 'correction'),
-      data.adjustmentType,
-    )
-
-    const priorCorrection = existing.find((item) => item.adjustmentType === 'correction')
-    if (data.adjustmentType === 'correction' && !data.correctedGrossFunderSettlementAmount) {
-      throw new Error('Enter the corrected gross funder settlement amount before the documentation deduction.')
-    }
-    if (data.adjustmentType === 'reversal' && data.correctedGrossFunderSettlementAmount) {
-      throw new Error('A reversal does not accept a replacement settlement amount.')
-    }
-
-    const delta = calculateSettlementAdjustmentDelta({
-      original: {
-        approvedFinanceAmountCents: original.approvedFinanceAmountCents,
-        feeTerms: feeTermsFromSettlement(original),
-        actual: original.actualFunderSettlementAmountCents,
-        documentation: original.documentationFeeCents,
-        gross: original.partnerGrossPayableCents,
-        facilitation: original.facilitationFeeCents,
-        admin: original.adminFeeCents,
-        net: original.partnerNetPayableCents,
-        oxford: original.oxfordTotalFeesCents,
-      },
-      priorCorrection: priorCorrection ? {
-        actual: priorCorrection.actualFunderSettlementDeltaCents,
-        documentation: priorCorrection.documentationFeeDeltaCents,
-        gross: priorCorrection.partnerGrossDeltaCents,
-        facilitation: priorCorrection.facilitationFeeDeltaCents,
-        admin: priorCorrection.adminFeeDeltaCents,
-        net: priorCorrection.partnerNetDeltaCents,
-        oxford: priorCorrection.oxfordTotalFeesDeltaCents,
-      } : null,
-      adjustmentType: data.adjustmentType,
-      correctedGrossFunderSettlementAmountCents: data.adjustmentType === 'correction'
-        ? toCents(data.correctedGrossFunderSettlementAmount!)
-        : undefined,
-    })
-
+    // Serialise every correction/reversal for this settlement. The adjustment
+    // history must be read only after acquiring this lock, otherwise concurrent
+    // correction and reversal requests can calculate against the same stale total.
     const result = await db.transaction(async (tx) => {
+      const [original] = await tx.select().from(settlementRecords)
+        .where(eq(settlementRecords.id, data.settlementId))
+        .for('update')
+        .limit(1)
+      if (!original) throw new Error('The confirmed settlement could not be found.')
+
+      const existing = await tx.select().from(settlementAdjustments)
+        .where(eq(settlementAdjustments.settlementId, original.id))
+      assertSettlementAdjustmentSequence(
+        existing.map((item) => item.adjustmentType as 'reversal' | 'correction'),
+        data.adjustmentType,
+      )
+
+      const priorCorrection = existing.find((item) => item.adjustmentType === 'correction')
+      if (data.adjustmentType === 'correction' && !data.correctedGrossFunderSettlementAmount) {
+        throw new Error('Enter the corrected gross funder settlement amount before the documentation deduction.')
+      }
+      if (data.adjustmentType === 'reversal' && data.correctedGrossFunderSettlementAmount) {
+        throw new Error('A reversal does not accept a replacement settlement amount.')
+      }
+
+      const delta = calculateSettlementAdjustmentDelta({
+        original: {
+          approvedFinanceAmountCents: original.approvedFinanceAmountCents,
+          feeTerms: feeTermsFromSettlement(original),
+          actual: original.actualFunderSettlementAmountCents,
+          documentation: original.documentationFeeCents,
+          gross: original.partnerGrossPayableCents,
+          facilitation: original.facilitationFeeCents,
+          admin: original.adminFeeCents,
+          net: original.partnerNetPayableCents,
+          oxford: original.oxfordTotalFeesCents,
+        },
+        priorCorrection: priorCorrection ? {
+          actual: priorCorrection.actualFunderSettlementDeltaCents,
+          documentation: priorCorrection.documentationFeeDeltaCents,
+          gross: priorCorrection.partnerGrossDeltaCents,
+          facilitation: priorCorrection.facilitationFeeDeltaCents,
+          admin: priorCorrection.adminFeeDeltaCents,
+          net: priorCorrection.partnerNetDeltaCents,
+          oxford: priorCorrection.oxfordTotalFeesDeltaCents,
+        } : null,
+        adjustmentType: data.adjustmentType,
+        correctedGrossFunderSettlementAmountCents: data.adjustmentType === 'correction'
+          ? toCents(data.correctedGrossFunderSettlementAmount!)
+          : undefined,
+      })
+
       const [record] = await tx.insert(settlementAdjustments).values({
         settlementId: original.id,
         applicationId: original.applicationId,
