@@ -888,10 +888,16 @@ Verification boundary:
 - Automated tests, typecheck, and Preview failure-injection tests remain outstanding.
 
 
-### F-035 — no operational notification queue interface or reconciliation controls
+### F-035 — notification operations and ambiguous-delivery reconciliation (partially implemented)
 - Severity: High for customer communication operations.
-- Source evidence: `src/lib/notification-actions.ts` exposes `getNotificationQueue` and `processNotificationQueue`, but the repository route tree contains no dedicated notification-management route. No consumer of `getNotificationQueue` was found in the source search.
-- Impact: staff cannot reliably inspect queued, sent, failed, skipped, processing or delivery-unknown messages through a dedicated operational screen; ambiguous provider outcomes lack an audited resolution path.
-- Required implementation: permission-scoped queue screen with safe payload redaction, filters, attempt/error history, provider message IDs, delivery timestamps, and explicit actions. A `delivery_unknown` item must require provider-side reconciliation and a reasoned audited decision before any requeue; never silently retry it.
-- Guardrails: no raw invitation tokens, decrypted applicant PII, document contents or API secrets in queue listings. Requeue must preserve the original notification identity/idempotency history or create a linked new attempt record so the audit trail remains complete.
-- Status: defect documented; UI and reconciliation actions not implemented.
+- Source correction: the repository already had a Notifications view inside `OfficeWorkspaceLive`, permission-gated by `notifications.view`, with a queue list and a `notifications.manage`-gated bulk processing action. The earlier statement that no notification-management interface existed was incorrect; this entry records the actual remaining defects.
+- Original gaps: the existing view had no status filter, no row-level resolution for `delivery_unknown`, and no audited provider reconciliation path. The queue response intentionally omitted notification payloads and recipient addresses.
+- Implementation on the feature branch:
+  - Added a status filter and per-row notification UUID reference to the existing office Notifications view.
+  - Added explicit `confirmed_delivered` and `confirmed_not_accepted` reconciliation actions. Both require a provider reference and a reason of at least 15 characters.
+  - Server-side reconciliation requires `notifications.manage`, conditionally updates only an email row currently in `delivery_unknown`, and writes the operator, outcome, provider reference, reason, template and attempt count to the audit log in the same database transaction.
+  - A confirmed delivery is marked `sent` and is not retried. A confirmed non-acceptance returns the original notification to `queued`; it is blocked when the automatic five-attempt limit has been reached. The original notification UUID is preserved.
+- Remaining gaps: provider message IDs returned by Brevo are not yet persisted in a dedicated column or surfaced in the queue; queue history is still limited to the latest 100 records; there is no per-notification attempt timeline or provider webhook/status sync. The operator must check Brevo and enter a provider reference manually before reconciliation.
+- Guardrails: queue listings do not return raw payloads, invitation tokens, decrypted applicant PII, document contents or API secrets. Never requeue an ambiguous outcome until Brevo has been checked and non-acceptance confirmed.
+- Verification boundary: source edits are committed, but typecheck, tests, UI verification, permission tests, concurrency tests and Preview failure-injection tests have not yet been run. No email was sent and no database rows were changed by these edits.
+- Status: initial UI and audited manual reconciliation implemented on the feature branch; verification and remaining provider integration work outstanding.
