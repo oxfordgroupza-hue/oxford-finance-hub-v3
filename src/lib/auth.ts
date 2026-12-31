@@ -18,7 +18,7 @@ export const loginWithPassword = createServerFn({ method: 'POST' })
   .validator((input: unknown) => z.object({ email: z.string().trim().email().max(254), password: z.string().min(12).max(1024) }).parse(input))
   .handler(async ({ data }) => {
     verifyRequestOrigin(getRequest())
-    const [{ db }, { and, eq, gt, isNull, sql }, schema] = await Promise.all([import('../../db/index'), import('drizzle-orm'), import('../../db/schema')])
+    const [{ db }, { eq, sql }, schema] = await Promise.all([import('../../db/index'), import('drizzle-orm'), import('../../db/schema')])
     const email = data.email.trim().toLowerCase()
     const [record] = await db.select({ userId: schema.users.id, status: schema.users.status, emailVerifiedAt: schema.users.emailVerifiedAt,
       passwordHash: schema.authCredentials.passwordHash, passwordSalt: schema.authCredentials.passwordSalt,
@@ -310,7 +310,7 @@ export const getAuthorizationSnapshot = createServerFn({ method: 'GET' }).handle
     bootstrapEnabled: getServerEnv('OXFORD_INITIAL_SUPER_ADMIN_BOOTSTRAP_ENABLED') === 'true',
     email,
     bootstrapEmail,
-    isDeployPreview: isApprovedCloudflarePreviewRequest(getRequest().url),
+    isCloudflarePreview: isApprovedCloudflarePreviewRequest(getRequest().url),
     isProduction: getServerEnv('CONTEXT') === 'cloudflare-production' && isApprovedCloudflareProductionRequest(getRequest().url),
     hasActiveSuperAdminElsewhere: Boolean(activeSuperAdminAssignment),
     emailConfirmed: Boolean(account.emailVerifiedAt),

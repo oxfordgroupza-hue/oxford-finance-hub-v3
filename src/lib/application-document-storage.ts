@@ -35,3 +35,11 @@ export function applicationDocumentStoragePath(input: {
   if (!/^[0-9a-f-]{36}$/i.test(input.objectId)) throw new Error('A valid opaque object ID is required for document storage.')
   return `applications/${input.applicationId}/${documentStorageCategory(input.documentType)}/${input.objectId}.${input.extension}`
 }
+
+
+/** Opaque path for a generated pack; never includes applicant identity or reference data. */
+export function applicationPackStoragePath(input: { applicationId: string; objectId: string }): string {
+  if (!/^[0-9a-f-]{36}$/i.test(input.applicationId)) throw new Error('A valid application ID is required for document storage.')
+  if (!/^[0-9a-f-]{36}$/i.test(input.objectId)) throw new Error('A valid opaque object ID is required for document storage.')
+  return `applications/${input.applicationId}/application-packs/${input.objectId}.pdf`
+}

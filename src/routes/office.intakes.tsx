@@ -102,7 +102,7 @@ function OfficeIntakesPage() {
         <div className="space-y-2"><Label htmlFor="intake-amount">Estimated principal loan amount (ZAR, optional)</Label><Input id="intake-amount" type="number" min={10000} max={2000000000} step={1} value={financeAmount} onChange={(e) => setFinanceAmount(e.target.value)} /></div>
         <div className="space-y-2"><Label>Referring merchant partner (optional)</Label><Select value={partnerRegistrationId} onValueChange={(value) => setPartnerRegistrationId(value === 'none' ? '' : value)}><SelectTrigger><SelectValue placeholder="No partner selected" /></SelectTrigger><SelectContent><SelectItem value="none">No referring partner</SelectItem>{data.partners.map((partner) => <SelectItem key={partner.id} value={partner.id}>{partner.businessName}</SelectItem>)}</SelectContent></Select></div>
         <Button type="submit" variant="gold" className="w-full" disabled={busy || data.assets.length === 0}>{busy ? 'Processing…' : 'Create intake & queue invitation'}</Button>
-        <p className="text-xs text-muted-foreground">Invitations expire after 72 hours. Email delivery remains restricted to the approved Deploy Preview until separately verified.</p>
+        <p className="text-xs text-muted-foreground">Invitations expire after 72 hours. Email delivery remains restricted to the approved Cloudflare Preview until separately verified.</p>
       </form>
       <section className="rounded-sm border border-border bg-card p-6">
         <div className="flex items-center justify-between gap-3"><div><p className="text-xs uppercase tracking-wider text-gold">Intake register</p><h2 className="mt-1 text-2xl">Recent invitations</h2></div><Button type="button" variant="outlineGold" size="sm" onClick={() => void refresh()}>Refresh</Button></div>

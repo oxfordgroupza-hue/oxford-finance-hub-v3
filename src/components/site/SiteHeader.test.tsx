@@ -10,9 +10,6 @@ import {
 } from '@tanstack/react-router'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@netlify/identity', () => ({
-  logout: vi.fn(),
-}))
 vi.mock('@/lib/auth', () => ({
   getAuthorizationSnapshot: vi.fn(),
   logoutWithIdentity: vi.fn(),
@@ -73,7 +70,7 @@ describe('mobile site navigation', () => {
     vi.mocked(getAuthorizationSnapshot).mockResolvedValue({
       authenticated: true,
       provisioned: true,
-      blocked: null,
+      blocked: false,
       user: { id: 'office-user-1', email: 'admin@example.com', displayName: 'Oxford Admin', accountType: 'office', status: 'active' },
       permissions: ['office.view'],
       isSuperAdmin: true,

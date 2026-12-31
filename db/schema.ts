@@ -1,4 +1,4 @@
-﻿import { sql } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 import {
   bigint, boolean, check, date, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core'
@@ -227,7 +227,7 @@ export const financeApplications = pgTable('finance_applications', {
   assetTypeNameSnapshot: text('asset_type_name_snapshot'),
   referralCode: text('referral_code'),
   submittedAt: timestamp('submitted_at', { withTimezone: true }),
-  providerDecision: text('provider_decision'),
+  providerDecision: text('provider_decision').$type<'approved' | 'declined' | 'withdrawn'>(),
   idNumberFingerprint: text('id_number_fingerprint'),
   applicationData: jsonb('application_data').$type<Record<string, unknown>>().notNull().default({}),
   ...timestamps(),

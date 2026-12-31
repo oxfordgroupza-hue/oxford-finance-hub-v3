@@ -1,5 +1,5 @@
 /**
- * Fictional end-to-end demo actors and activity for Deploy Preview.
+ * Fictional end-to-end demo actors and activity for Cloudflare Preview.
  *
  * These records are UI fixtures only. They are not authentication accounts and
  * must never be inserted into production tables or used to grant permissions.

@@ -332,7 +332,7 @@ describe('initial Super Administrator bootstrap gate', () => {
     bootstrapEnabled: true,
     email: 'admin@example.co.za',
     bootstrapEmail: 'ADMIN@example.co.za',
-    isDeployPreview: false,
+    isCloudflarePreview: false,
     isProduction: false,
     hasActiveSuperAdminElsewhere: false,
     emailConfirmed: false,
@@ -345,15 +345,15 @@ describe('initial Super Administrator bootstrap gate', () => {
     expect(canBootstrapInitialSuperAdmin({ ...base, bootstrapEnabled: false, isProduction: true, emailConfirmed: true })).toBe(false)
   })
 
-  it('allows the configured identity in an isolated Deploy Preview only after email confirmation', () => {
-    expect(canBootstrapInitialSuperAdmin({ ...base, isDeployPreview: true, emailConfirmed: true })).toBe(true)
-    expect(canBootstrapInitialSuperAdmin({ ...base, isDeployPreview: true, emailConfirmed: false })).toBe(false)
+  it('allows the configured identity in an isolated Cloudflare Preview only after email confirmation', () => {
+    expect(canBootstrapInitialSuperAdmin({ ...base, isCloudflarePreview: true, emailConfirmed: true })).toBe(true)
+    expect(canBootstrapInitialSuperAdmin({ ...base, isCloudflarePreview: true, emailConfirmed: false })).toBe(false)
   })
 
   it('does not rebootstrap disabled or suspended accounts, or restore a previously revoked Super Administrator role', () => {
-    expect(canBootstrapInitialSuperAdmin({ ...base, isDeployPreview: true, emailConfirmed: true, accountStatus: 'disabled' })).toBe(false)
-    expect(canBootstrapInitialSuperAdmin({ ...base, isDeployPreview: true, emailConfirmed: true, isSuspended: true })).toBe(false)
-    expect(canBootstrapInitialSuperAdmin({ ...base, isDeployPreview: true, emailConfirmed: true, hasSuperAdminAssignmentHistory: true })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, isCloudflarePreview: true, emailConfirmed: true, accountStatus: 'disabled' })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, isCloudflarePreview: true, emailConfirmed: true, isSuspended: true })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, isCloudflarePreview: true, emailConfirmed: true, hasSuperAdminAssignmentHistory: true })).toBe(false)
   })
 
   it('allows the designated identity in production only after email confirmation', () => {
@@ -367,8 +367,8 @@ describe('initial Super Administrator bootstrap gate', () => {
 
 
   it('rejects missing or mismatched configured email addresses', () => {
-    expect(canBootstrapInitialSuperAdmin({ ...base, email: 'other@example.co.za', isDeployPreview: true, emailConfirmed: true })).toBe(false)
-    expect(canBootstrapInitialSuperAdmin({ ...base, bootstrapEmail: '', isDeployPreview: true, emailConfirmed: true })).toBe(false)
-    expect(canBootstrapInitialSuperAdmin({ ...base, email: null, isDeployPreview: true, emailConfirmed: true })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, email: 'other@example.co.za', isCloudflarePreview: true, emailConfirmed: true })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, bootstrapEmail: '', isCloudflarePreview: true, emailConfirmed: true })).toBe(false)
+    expect(canBootstrapInitialSuperAdmin({ ...base, email: null, isCloudflarePreview: true, emailConfirmed: true })).toBe(false)
   })
 })

@@ -1,8 +1,12 @@
-import { isApprovedV3DeployPreview } from './netlify-preview'
+import { isApprovedCloudflareRuntimeRequest } from './document-storage-security'
 
-export function getOfficeIntakePreviewOrigin(context: string | undefined, deployPrimeUrl: string | undefined): string {
-  if (!isApprovedV3DeployPreview(context, deployPrimeUrl)) {
-    throw new Error('Office applicant invitations are available only in the approved Deploy Preview environment.')
+export function getApprovedOfficeIntakeOrigin(input: {
+  context: string | undefined
+  requestUrl: string
+  applicationsEnabled: string | undefined
+}): string {
+  if (input.applicationsEnabled !== 'true' || !isApprovedCloudflareRuntimeRequest(input.requestUrl, input.context)) {
+    throw new Error('Office applicant intake is available only on the approved Cloudflare environment when application processing is explicitly enabled.')
   }
-  return new URL(deployPrimeUrl as string).origin
+  return new URL(input.requestUrl).origin
 }

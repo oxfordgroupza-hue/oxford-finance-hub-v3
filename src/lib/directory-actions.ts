@@ -28,7 +28,7 @@ function contains(value: unknown, query: string): boolean {
 
 function identityFingerprintForSearch(value: string): string {
   try { return fingerprintIdentityNumber(value) } catch {
-    throw new Error('ID/passport search is unavailable until the secure PII encryption key is configured for this Deploy Preview.')
+    throw new Error('ID/passport search is unavailable until the secure PII encryption key is configured for this Cloudflare Preview.')
   }
 }
 

@@ -27,7 +27,7 @@ import { partnerApplicantIntakeInput } from './partner-intake-validation'
 import { createOfficeInvitationToken } from './office-intake-security'
 import { getOfficeInvitationClaimBlockReason } from './office-intake-security'
 import { hashOfficeInvitationToken } from './office-intake-security'
-import { isApprovedCloudflareRuntimeRequest } from './document-storage-security'
+import { getApprovedOfficeIntakeOrigin } from './office-intake-validation'
 
 const intakeInput = z.object({
   applicantEmail: z.string().trim().email().max(254),
@@ -54,12 +54,11 @@ async function requireIntakeOffice() {
 
 function approvedIntakeOrigin() {
   const request = getRequest()
-  const url = new URL(request.url)
-  const context = getServerEnv('CONTEXT')
-  if (!isApprovedCloudflareRuntimeRequest(url.toString(), context) || getServerEnv('OXFORD_APPLICATIONS_ENABLED') !== 'true') {
-    throw new Error('Office applicant intake is unavailable until the canonical Cloudflare environment is explicitly enabled.')
-  }
-  return url.origin
+  return getApprovedOfficeIntakeOrigin({
+    context: getServerEnv('CONTEXT'),
+    requestUrl: request.url,
+    applicationsEnabled: getServerEnv('OXFORD_APPLICATIONS_ENABLED'),
+  })
 }
 
 function invitationUrl(token: string, origin: string) {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { getServerEnv } from './server-runtime-env'
 import { createServerFn } from '@tanstack/react-start'
 import { and, desc, eq, isNull } from 'drizzle-orm'
@@ -18,7 +19,7 @@ import { decryptApplicantData } from './pii-crypto.server'
 import { formatZAR } from './format'
 import { calculateFinanceAmount } from './fee-calculation'
 import { mergeSupportingDocumentsIntoPdf } from './application-pack-pdf'
-import { applicantStoragePrefix, documentStorageCategory } from './application-document-storage'
+import { applicationPackStoragePath, documentStorageCategory } from './application-document-storage'
 import { isStorageBucketVerified } from './document-storage-security'
 
 function pdfText(value: unknown) {
@@ -185,7 +186,7 @@ export const generateApplicationPack = createServerFn({ method: 'POST' })
     const existingDocumentIds = Array.isArray(existingPack?.metadata?.supportingDocumentIds)
       ? (existingPack.metadata.supportingDocumentIds as string[]).slice().sort()
       : []
-    const validExistingPack = typeof existingPack?.storageKey === 'string' && /^(Individual|Business)\/[^/]+\/application-pdf\/[^/]+-Application-Pack\.pdf$/.test(existingPack.storageKey) && !existingPack.storageKey.includes('..')
+    const validExistingPack = typeof existingPack?.storageKey === 'string' && (/^applications\/[0-9a-f-]{36}\/application-packs\/[0-9a-f-]{36}\.pdf$/i.test(existingPack.storageKey) || /^(Individual|Business)\/[^/]+\/application-pdf\/[^/]+-Application-Pack\.pdf$/.test(existingPack.storageKey)) && !existingPack.storageKey.includes('..')
     if (validExistingPack && existingPack?.metadata?.completePackVersion === 2 && JSON.stringify(existingDocumentIds) === JSON.stringify(currentDocumentIds)) {
       return { fileName: existingPack.fileName, contentType: 'application/pdf', bytes: Number(existingPack.metadata.bytes ?? 0), alreadyGenerated: true }
     }
@@ -244,8 +245,7 @@ export const generateApplicationPack = createServerFn({ method: 'POST' })
 
     const fileName = `OBG-APP-${application.reference}.pdf`
     const summaryBytes = Buffer.from(renderPdf(lines), 'base64')
-    const storageApplicantName = [sensitive.firstName ?? customerPii.firstName ?? safe.firstName ?? application.firstName, sensitive.lastName ?? customerPii.lastName ?? safe.lastName ?? application.lastName].filter(Boolean).join(' ') || String(sensitive.contactName ?? customerPii.contactName ?? safe.contactName ?? applicant)
-    const storagePrefix = applicantStoragePrefix({ applicantType: application.applicantType, applicantName: storageApplicantName, applicationReference: application.reference })
+    const storagePrefix = 'applications/' + application.id + '/application-packs'
     const supportingDocuments: { name: string; mimeType: string; category?: string; bytes: Uint8Array }[] = []
     const storageUrl = getServerEnv('SUPABASE_URL')?.replace(/\/+$/, '')
     const storageSecret = getServerEnv('SUPABASE_SECRET_KEY')
@@ -262,7 +262,7 @@ export const generateApplicationPack = createServerFn({ method: 'POST' })
       supportingDocuments.push({ name: document.originalName, mimeType: document.mimeType, category: documentStorageCategory(document.documentType), bytes })
     }
     const completePdf = await mergeSupportingDocumentsIntoPdf(summaryBytes, supportingDocuments)
-    const objectKey = `${storagePrefix}/application-pdf/${application.reference}-Application-Pack.pdf`
+    const objectKey = applicationPackStoragePath({ applicationId: application.id, objectId: randomUUID() })
     const generatedAt = new Date()
     const stored = await persistPrivatePdf(objectKey, completePdf)
     try {

@@ -2,19 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { isSameOriginRequest } from './origin-validation'
 
 describe('same-origin request validation', () => {
-  const requestUrl = 'https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app/.netlify/functions/oxford-api'
+  const requestUrl = 'https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev/api/oxford-api'
 
   it('accepts the same preview origin', () => {
-    expect(isSameOriginRequest('https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app', requestUrl)).toBe(true)
+    expect(isSameOriginRequest('https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev', requestUrl)).toBe(true)
   })
 
-  it('rejects a different Netlify Deploy Preview origin', () => {
-    expect(isSameOriginRequest('https://deploy-preview-1--another-project.netlify.app', requestUrl)).toBe(false)
+  it('rejects a different Cloudflare Preview origin', () => {
+    expect(isSameOriginRequest('https://another-project.workers.dev', requestUrl)).toBe(false)
   })
 
   it('rejects a different scheme or port', () => {
-    expect(isSameOriginRequest('http://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app', requestUrl)).toBe(false)
-    expect(isSameOriginRequest('https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app:444', requestUrl)).toBe(false)
+    expect(isSameOriginRequest('http://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev', requestUrl)).toBe(false)
+    expect(isSameOriginRequest('https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev:444', requestUrl)).toBe(false)
   })
 
   it('rejects malformed origins', () => {
@@ -30,7 +30,7 @@ describe('same-origin request validation', () => {
   })
 
   it('rejects requests explicitly marked as cross-site even with a matching Origin', () => {
-    expect(isSameOriginRequest('https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app', requestUrl, true, 'cross-site')).toBe(false)
-    expect(isSameOriginRequest('https://deploy-preview-2--oxford-finance-hub-v3-c28z.netlify.app', requestUrl, true, 'same-origin')).toBe(true)
+    expect(isSameOriginRequest('https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev', requestUrl, true, 'cross-site')).toBe(false)
+    expect(isSameOriginRequest('https://work-v3-cloudflare-native-auth-oxford-finance-hub-v3-preview.oxfordbusinessgroup.workers.dev', requestUrl, true, 'same-origin')).toBe(true)
   })
 })

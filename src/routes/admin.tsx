@@ -54,7 +54,7 @@ const panels = [
 
 function SuperAdministratorDashboard() {
   const session = Route.useLoaderData()
-  const isDeployPreview = String(process.env.CONTEXT) === 'deploy-preview' || String(process.env.CONTEXT) === 'cloudflare-preview'
+  const isCloudflarePreview = String(process.env.CONTEXT) === 'cloudflare-preview'
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   if (pathname.startsWith('/admin/users') || pathname.startsWith('/admin/asset-catalogue') || pathname.startsWith('/admin/partner-permissions') || pathname.startsWith('/admin/settlements')) return <Outlet />
   const displayName = session.user.displayName?.trim() || session.user.email
@@ -110,8 +110,8 @@ function SuperAdministratorDashboard() {
             <h2 className="mt-2 font-serif text-2xl">Manage users & roles</h2>
             <p className="mt-2 text-sm text-white/55">Assign and revoke roles, suspend or reinstate accounts, and inspect the permission catalogue.</p>
           </Link>
-          {isDeployPreview && <Link to="/demo" className="rounded-lg border border-[#c7a45a]/30 bg-[#15130f] p-5 transition hover:border-[#c7a45a]/70">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#c7a45a]">Deploy Preview · Fictional data</p>
+          {isCloudflarePreview && <Link to="/demo" className="rounded-lg border border-[#c7a45a]/30 bg-[#15130f] p-5 transition hover:border-[#c7a45a]/70">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#c7a45a]">Cloudflare Preview · Fictional data</p>
             <h2 className="mt-2 font-serif text-2xl">Explore all seven roles</h2>
             <p className="mt-2 text-sm text-white/55">Switch between Super Admin, office, reviewer, support, customer and partner demo personas. Simulate their daily actions without changing live records.</p>
           </Link>}
@@ -148,7 +148,7 @@ function SuperAdministratorDashboard() {
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#c7a45a]">Control centre</p>
               <h2 className="mt-2 font-serif text-3xl">Administration modules</h2>
             </div>
-            {isDeployPreview && <span className="hidden items-center gap-2 text-xs text-white/45 sm:inline-flex"><Workflow className="size-4" /> Preview environment</span>}
+            {isCloudflarePreview && <span className="hidden items-center gap-2 text-xs text-white/45 sm:inline-flex"><Workflow className="size-4" /> Preview environment</span>}
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             {panels.map((panel) => {
@@ -189,8 +189,8 @@ function SuperAdministratorDashboard() {
         </section>
 
         <footer className="border-t border-white/10 pt-5 text-xs leading-5 text-white/40">
-          {isDeployPreview
-            ? 'This is the authenticated Super Administrator landing page for the Deploy Preview. User and role controls, application operations and audit review are available in the linked workspaces. External email delivery and private document storage must pass environment-specific tests before live use. Production access and data have not been changed.'
+          {isCloudflarePreview
+            ? 'This is the authenticated Super Administrator landing page for the Cloudflare Preview. User and role controls, application operations and audit review are available in the linked workspaces. External email delivery and private document storage must pass environment-specific tests before live use. Production access and data have not been changed.'
             : 'This is the authenticated Super Administrator landing page. External email delivery and private document storage must be configured and verified before sensitive applicant information is accepted.'}
         </footer>
       </main>

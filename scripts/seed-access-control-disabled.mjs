@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import process from 'node:process'
 /**
  * The previous standalone seed implementation bypassed the Cloudflare database
  * boundary and could not prove which database it was about to modify.

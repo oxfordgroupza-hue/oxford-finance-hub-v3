@@ -30,14 +30,14 @@ import type { AccountStatus, AccountType } from './domain'
 /**
  * One-time Super Administrator bootstrap for the explicitly configured identity.
  * It must never override a disabled/suspended account or silently restore a role
- * that an administrator previously revoked. The approved Deploy Preview or production context
+ * that an administrator previously revoked. The approved Cloudflare Preview or production context
  * requires the exact configured identity and a confirmed email.
  */
 export function canBootstrapInitialSuperAdmin(input: {
   bootstrapEnabled: boolean
   email: string | null | undefined
   bootstrapEmail: string | null | undefined
-  isDeployPreview: boolean
+  isCloudflarePreview: boolean
   isProduction: boolean
   hasActiveSuperAdminElsewhere: boolean
   emailConfirmed: boolean
@@ -54,7 +54,7 @@ export function canBootstrapInitialSuperAdmin(input: {
   // not a substitute for proving control of the designated administrator email.
   if (!input.emailConfirmed) return false
   if (input.hasActiveSuperAdminElsewhere) return false
-  return input.isDeployPreview || input.isProduction
+  return input.isCloudflarePreview || input.isProduction
 }
 
 export const permissionActions = [
