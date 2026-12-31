@@ -211,35 +211,33 @@ These findings were identified by inspecting the office application actions, off
 
 ### F-009 — Closing an application erases its current provider decision
 **Severity:** High  
-**Status:** Confirmed in source
+**Status:** Fixed in source and unit tests; end-to-end settlement/reporting verification outstanding
 
 Evidence:
-- `src/lib/office-actions.ts`, `updateApplicationStatus`, updates `financeApplications.providerDecision` to the supplied value only when the new status is `Provider decision received`; for every other target status it writes `null`.
-- `src/lib/domain.ts` explicitly permits `Provider decision received → Closed`.
-- Therefore, closing an application after recording an approved, declined or withdrawn funder outcome clears the decision from the current application record. The audit event captures the decision at the time of the transition, but downstream application and reporting queries that rely on the current column can no longer read it.
+- `src/lib/domain.ts` now uses `resolveProviderDecision` to retain an existing provider outcome when an application moves to an operational status such as `Closed`.
+- `src/lib/office-actions.ts`, `updateApplicationStatus`, uses the resolver when updating the application record.
+- `src/lib/application-status-transitions.test.ts` verifies that approved, declined and withdrawn provider outcomes survive closure, that an existing outcome is not erased at the decision stage, and that earlier operational statuses do not create a provider decision.
 
-Required correction:
-- Preserve the provider decision when closing an application.
-- Make changing/correcting a recorded provider outcome a separate, explicitly authorised and audited operation.
-- Add tests for all three provider outcomes followed by closure, ensuring the decision remains queryable and settlement eligibility remains correct.
+Remaining controls:
+- A correction to a previously recorded provider outcome must remain a separate, explicitly authorised and audited operation.
+- Confirm the retained outcome is reflected correctly in the live Office views, reporting and settlement eligibility before this item is accepted end-to-end.
+- No Preview application data was changed for this source-level verification.
 
 ### F-010 — Application assignment can target an actively suspended staff account
 **Severity:** High  
-**Status:** Confirmed from the candidate-selection and authorisation paths
+**Status:** Fixed in source and unit tests; Preview query/integration acceptance outstanding
 
 Evidence:
-- `src/lib/office-actions.ts`, `getAssignableStaff`, filters candidate users by `accountType = office` and `users.status = active`, and checks role permissions/denies.
-- It does not load or exclude active rows in `user_suspensions`.
-- `src/lib/auth.ts` includes active suspension in the authenticated user's `blocked` state, so a user can remain `users.status = active` while being blocked from using the application.
-- `assignApplication` validates its target against `getAssignableStaff`, not the target's full effective authorisation snapshot.
+- `src/lib/office-actions.ts`, `getAssignableStaff`, now reads suspension rows and uses the shared `isSuspended` predicate from `src/lib/access-control.ts`, keeping suspension timing consistent with authentication.
+- Eligibility requires the active Office role and the required application view/edit permissions. Active deny overrides are applied; revoked role assignments are excluded by the existing join predicate.
+- `assignApplication` now calls `getAssignableStaff(tx)` inside the assignment transaction. Role, permission-override and suspension data are re-read through the same transaction immediately before a new assignment is written.
+- `src/lib/office-assignment.test.ts` covers eligible staff, denied view/edit permissions, active suspension, lifted suspension, expired suspension, and an active suspension on a Super Administrator account.
+- Local verification: the full suite passed with 259 tests; TypeScript and the Cloudflare build passed; full ESLint reported zero errors and two existing generated-type warnings.
 
-Impact:
-- Office staff can assign an application to a staff member who is suspended and cannot access the workspace. The work can then appear assigned but remain unprocessable until reassigned.
-
-Required correction:
-- Exclude currently suspended users using the same suspension predicate and clock semantics as authentication.
-- Revalidate target eligibility inside the assignment transaction.
-- Test active, expired, lifted and indefinite suspensions, plus revoked roles and explicit permission overrides.
+Remaining verification:
+- Exercise assignment through the deployed isolated Preview using synthetic Office accounts, including suspended, lifted and expired-suspension cases.
+- Confirm a revoked role or inactive role cannot appear in the assignment selector and cannot be accepted by the server action.
+- No database migration, Preview deployment or Production change was performed as part of this source change.
 
 ### F-011 — Notification retry is at-least-once and can send duplicate emails after an ambiguous provider response
 **Severity:** Medium / operational  

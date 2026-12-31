@@ -19,14 +19,18 @@ import {
   rolePermissions,
   permissions,
   userPermissionOverrides,
+  userSuspensions,
 } from '../../db/schema'
 import { getAuthorizationSnapshot } from './auth'
 import { applicationStatuses, canTransitionApplicationStatus, resolveProviderDecision } from './domain'
 import { decryptApplicantData } from './pii-crypto.server'
 import type { PermissionKey } from './access-control'
+import { isAssignableOfficeStaff } from './office-assignment'
 
-async function getAssignableStaff() {
-  const rows = await db.select({
+type OfficeQueryExecutor = Pick<Parameters<Parameters<typeof db.transaction>[0]>[0], 'select'>
+
+async function getAssignableStaff(executor: OfficeQueryExecutor = db) {
+  const rows = await executor.select({
     id: users.id,
     name: users.displayName,
     email: users.email,
@@ -53,14 +57,23 @@ async function getAssignableStaff() {
   )
   if (!candidates.length) return []
 
-  const denied = await db.select({ userId: userPermissionOverrides.userId, permission: permissions.key, expiresAt: userPermissionOverrides.expiresAt })
-    .from(userPermissionOverrides)
-    .innerJoin(permissions, eq(permissions.id, userPermissionOverrides.permissionId))
-    .where(and(
-      inArray(userPermissionOverrides.userId, candidates.map((item) => item.id)),
-      eq(userPermissionOverrides.effect, 'deny'),
-      isNull(userPermissionOverrides.revokedAt),
-    ))
+  const candidateIds = candidates.map((item) => item.id)
+  const [denied, suspensionRows] = await Promise.all([
+    executor.select({ userId: userPermissionOverrides.userId, permission: permissions.key, expiresAt: userPermissionOverrides.expiresAt })
+      .from(userPermissionOverrides)
+      .innerJoin(permissions, eq(permissions.id, userPermissionOverrides.permissionId))
+      .where(and(
+        inArray(userPermissionOverrides.userId, candidateIds),
+        eq(userPermissionOverrides.effect, 'deny'),
+        isNull(userPermissionOverrides.revokedAt),
+      )),
+    executor.select({
+      userId: userSuspensions.userId,
+      suspendedAt: userSuspensions.suspendedAt,
+      endsAt: userSuspensions.endsAt,
+      liftedAt: userSuspensions.liftedAt,
+    }).from(userSuspensions).where(inArray(userSuspensions.userId, candidateIds)),
+  ])
   const deniedByUser = new Map<string, Set<string>>()
   for (const item of denied) {
     if (item.expiresAt && item.expiresAt <= new Date()) continue
@@ -68,9 +81,19 @@ async function getAssignableStaff() {
     keys.add(item.permission)
     deniedByUser.set(item.userId, keys)
   }
-  return candidates.filter((item) => item.roleKeys.has('super_administrator') ||
-    (!deniedByUser.get(item.id)?.has('applications.view') && !deniedByUser.get(item.id)?.has('applications.edit')))
-    .map(({ id, name, email }) => ({ id, name, email }))
+  const suspensionsByUser = new Map<string, { suspendedAt: Date; endsAt: Date | null; liftedAt: Date | null }[]>()
+  for (const item of suspensionRows) {
+    const records = suspensionsByUser.get(item.userId) ?? []
+    records.push({ suspendedAt: item.suspendedAt, endsAt: item.endsAt, liftedAt: item.liftedAt })
+    suspensionsByUser.set(item.userId, records)
+  }
+  const now = new Date()
+  return candidates.filter((item) => isAssignableOfficeStaff({
+    roleKeys: item.roleKeys,
+    permissionKeys: item.permissionKeys,
+    deniedPermissionKeys: deniedByUser.get(item.id) ?? new Set<string>(),
+    suspensions: suspensionsByUser.get(item.id) ?? [],
+  }, now)).map(({ id, name, email }) => ({ id, name, email }))
 }
 async function requireOffice(permission: PermissionKey) {
   const session = await getAuthorizationSnapshot()
@@ -361,7 +384,9 @@ export const assignApplication = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const session = await requireOffice('applications.assign')
     return db.transaction(async (tx) => {
-      const eligibleStaff = await getAssignableStaff()
+      // Re-read role, overrides and suspensions through this transaction so eligibility
+      // cannot rely on a stale, out-of-transaction candidate snapshot.
+      const eligibleStaff = await getAssignableStaff(tx)
       const target = eligibleStaff.find((person) => person.id === data.assignedTo)
       if (!target) throw new Error('The selected account is not an active staff member with application review permissions.')
       const [application] = await tx.select({ id: financeApplications.id })
