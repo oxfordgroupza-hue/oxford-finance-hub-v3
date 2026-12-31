@@ -91,30 +91,6 @@ function readIntakeContact(row: IntakePiiFields) {
   }
 }
 
-async function queueInvitation(input: {
-  recipient: string
-  reference: string
-  applicantName: string
-  assetDescription: string
-  partnerBusinessName: string
-  url: string
-  expiresAt: Date
-}) {
-  await db.insert(notifications).values({
-    channel: 'email',
-    template: 'office_applicant_invitation',
-    status: 'queued',
-    payload: {
-      applicantPiiEnvelope: encryptApplicantData({ recipient: input.recipient, applicantName: input.applicantName }),
-      reference: input.reference,
-      assetDescription: input.assetDescription,
-      partnerBusinessName: input.partnerBusinessName,
-      invitationEnvelope: encryptApplicantData({ invitationUrl: input.url }),
-      expiresAt: input.expiresAt.toISOString(),
-    },
-  })
-}
-
 export const createOfficeApplicantIntake = createServerFn({ method: 'POST' })
   .validator((input: unknown) => intakeInput.parse(input))
   .handler(async ({ data }) => {
