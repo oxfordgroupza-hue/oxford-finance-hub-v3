@@ -791,3 +791,18 @@ This note records a targeted reinspection of the active Cloudflare runtime bound
 ### Verification boundary
 
 This reinspection confirms the source-level gaps and the exact Cloudflare resolver patterns, but it does not establish successful resolution, build output, runtime database connectivity or end-to-end behaviour. The next safe technical gate remains a successful local/CI Cloudflare build plus a bundle assertion that the Worker contains the Hyperdrive adapter and excludes drizzle-orm/netlify-db, followed by isolated Preview smoke tests. No production database or deployment was touched.
+
+
+## 31 December 2026 — provider decision retention reinspection
+
+- Commit 1dfb0327971d69c8c9db44c4b442e363d5acf3b2 changes `updateApplicationStatus` so a recorded finance-provider decision is retained when the application moves to a later operational status, including closure. This corrects the prior behaviour that cleared the decision whenever the new status was not `Provider decision received`.
+- The write remains guarded by the previously read application status in the UPDATE predicate and returns a conflict error if another update wins.
+- The existing `application-status-transitions.test.ts` covers allowed and rejected status transitions only. It does not test persistence of `providerDecision`, notification side effects, or the audit-event payload. A regression test for decision retention is still required.
+- GitHub Actions run 52904791675 for commit 1dfb0327971d69c8c9db44c4b442e363d5acf3b2 completed as failure, but its job record has no steps or log URL. The earlier run for commit 174fd8bf9b5b305ae554561dcbe4bdcc6ce846c5 likewise exposes no step summaries. These results do not establish that the test/build steps ran or failed; application validation remains unverified.
+- Cloudflare's Workers Builds check for commit 174fd8bf9b5b305ae554561dcbe4bdcc6ce846c5 also reports failure without a diagnostic annotation in the retrieved check summary. Its cause is unknown and must not be attributed to application code without build logs.
+
+Required follow-up:
+1. Add regression coverage proving that an existing provider decision survives the transition from `Provider decision received` to `Closed` and is not overwritten by a missing optional input.
+2. Add coverage proving that the provider decision is set on the initial `Provider decision received` transition and that the audit event records the preserved value.
+3. Obtain actionable Cloudflare build and GitHub Actions logs before classifying either failure as an application defect.
+4. Do not deploy or merge based on source inspection alone.
