@@ -49,6 +49,28 @@ describe('settlement adjustment calculations', () => {
       oxford: -85_000,
     })
   })
+
+  it('reverses the corrected effective balance, not only the original settlement', () => {
+    const correction = calculateSettlementAdjustmentDelta({
+      original,
+      adjustmentType: 'correction',
+      correctedGrossFunderSettlementAmountCents: 9_000_000,
+    })
+    const reversal = calculateSettlementAdjustmentDelta({
+      original,
+      priorCorrection: correction,
+      adjustmentType: 'reversal',
+    })
+    expect(reversal).toEqual({
+      actual: -(original.actual + correction.actual),
+      documentation: -(original.documentation + correction.documentation),
+      gross: -(original.gross + correction.gross),
+      facilitation: -(original.facilitation + correction.facilitation),
+      admin: -(original.admin + correction.admin),
+      net: -(original.net + correction.net),
+      oxford: -(original.oxford + correction.oxford),
+    })
+  })
 })
 
 describe('settlement adjustment sequence', () => {
