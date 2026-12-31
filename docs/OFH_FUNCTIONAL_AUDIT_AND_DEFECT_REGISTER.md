@@ -360,12 +360,12 @@ Required correction:
 
 ### F-017 — Automated repository validation cannot yet complete on the available GitHub runner
 **Severity:** High (release assurance)  
-**Status:** Push/PR triggers implemented; repeated push runs fail before runner startup
+**Status:** Push/PR triggers implemented; latest push run conclusively failed before any runner or workflow step started
 
 Evidence:
 - `.github/workflows/validate.yml` now declares `push`, `pull_request` and `workflow_dispatch` triggers.
 - The workflow runs the default `pnpm build`, which now selects the Cloudflare Vite configuration, followed by typecheck, tests and lint.
-- Push-triggered run `52892897973` (commit `7e91f1b`) and run `52895497240` (commit `2de67e2`) both failed before any job step started. GitHub reported `runner_id: 0`, an empty step list and no downloadable job log for both, consistent with runner allocation/startup failure rather than a test result.
+- Push-triggered runs `52892897973` (commit `7e91f1b`), `52895497240` (commit `2de67e2`) and latest run `52898486594` (commit `ba8dec74e3cda992e7ec1867aafc7c3390b85255`) all failed before any job step started. The latest job record confirms `runner_id: 0`, an empty runner name, zero steps and a 17-second lifetime. This is runner allocation/startup failure, not a failed build or test.
 
 Impact:
 - Push and pull-request events now request automated validation, but the available runner did not start the first run. There is therefore still no completed build, typecheck, test or lint evidence.
@@ -737,3 +737,6 @@ Required correction:
 3. Choose and document a bounded pool lifecycle based on that evidence. If request-scoped clients remain necessary, demonstrate that idle cleanup is reliable and concurrency stays within limits.
 4. Add a regression/smoke test for repeated requests and ensure all request-scoped resources have an explicit, tested lifecycle.
 5. Do not change production database bindings or production runtime as part of this investigation.
+
+
+Migration-source inventory: `docs/LEGACY_SQL_MIGRATION_INVENTORY.md` records all 28 historical SQL files and Git blob object IDs. They are not SHA-256 checksums or evidence of database application. Representative inspection confirms mixed transaction styles and dollar-quoted SQL; naive semicolon splitting and blind transaction wrapping are unsafe.
