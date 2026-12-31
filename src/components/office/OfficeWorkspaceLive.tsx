@@ -17,7 +17,7 @@ import {
 import { downloadApplicationPack as getApplicationPackDownload, generateApplicationPack } from '@/lib/pdf-pack-actions'
 import { decidePartnerRegistration } from '@/lib/partner-actions'
 import { linkMerchantPartnerToApplication } from '@/lib/partner-link-actions'
-import { getNotificationQueue, processNotificationQueue } from '@/lib/notification-actions'
+import { getNotificationQueue, processNotificationQueue, reconcileNotificationDelivery } from '@/lib/notification-actions'
 import { WorkspaceSignOutButton } from '@/components/site/WorkspaceSignOutButton'
 import { calculateFinanceAmount } from '@/lib/fee-calculation'
 import { backfillDirectoryIdentityIndex, searchRestrictedDirectory } from '@/lib/directory-actions'
@@ -60,6 +60,7 @@ export function OfficeWorkspaceLive({ data }: { data: OfficeData }) {
   const [notificationProviderConfigured, setNotificationProviderConfigured] = useState(false)
   const [notificationDeliveryEnabled, setNotificationDeliveryEnabled] = useState(false)
   const [notificationBusy, setNotificationBusy] = useState(false)
+  const [notificationStatusFilter, setNotificationStatusFilter] = useState('all')
   const [directoryQuery, setDirectoryQuery] = useState('')
   const [directoryBusy, setDirectoryBusy] = useState(false)
   const [directoryResults, setDirectoryResults] = useState<Array<{ id: string; group: string; name: string; email: string; phone: string; reference: string; status: string; identityNumber: string }>>([])
@@ -132,6 +133,33 @@ export function OfficeWorkspaceLive({ data }: { data: OfficeData }) {
       setNotificationBusy(false)
     }
   }
+  const reconcileNotification = async (notificationId: string, outcome: 'confirmed_delivered' | 'confirmed_not_accepted') => {
+    if (notificationBusy) return
+    const providerReference = window.prompt(
+      outcome === 'confirmed_delivered'
+        ? 'Enter the Brevo message ID or provider record reference confirming delivery:'
+        : 'Enter the Brevo search/audit reference confirming that this message was NOT accepted:'
+    )?.trim()
+    if (!providerReference) return
+    const reason = window.prompt('Record the reconciliation reason and what you checked in Brevo (at least 15 characters):')?.trim()
+    if (!reason || reason.length < 15) {
+      toast.error('A reconciliation reason of at least 15 characters is required.')
+      return
+    }
+    setNotificationBusy(true)
+    try {
+      await reconcileNotificationDelivery({ data: { notificationId, outcome, providerReference, reason } })
+      toast.success(outcome === 'confirmed_delivered'
+        ? 'Delivery marked as confirmed. No retry will be made.'
+        : 'Non-acceptance recorded and notification returned to the queue.')
+      await loadNotifications()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Notification reconciliation failed.')
+    } finally {
+      setNotificationBusy(false)
+    }
+  }
+
   const decidePartner = async (registrationId: string, status: 'Approved' | 'Declined' | 'Suspended') => {
     if (partnerBusyId) return
     setPartnerBusyId(registrationId)
@@ -506,12 +534,31 @@ export function OfficeWorkspaceLive({ data }: { data: OfficeData }) {
               </div>
               {!notificationProviderConfigured && <p className="mt-4 rounded-sm border border-warning/30 bg-warning/5 p-3 text-sm text-muted-foreground">Brevo is not connected to the application runtime. Configure the transactional API key and approved sender settings as secrets or environment variables in the relevant Cloudflare Worker environment before enabling delivery.</p>}
               {notificationProviderConfigured && !notificationDeliveryEnabled && <p className="mt-4 rounded-sm border border-border p-3 text-sm text-muted-foreground">Provider credentials are present, but email delivery remains disabled until the sender and preview test have been verified.</p>}
-              <div className="mt-4 divide-y divide-border">
-                {notificationRows.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div><p className="text-sm font-medium">{item.template.replaceAll('_', ' ')}</p><p className="mt-1 text-xs text-muted-foreground">{item.channel} · queued {formatDateTime(String(item.createdAt))}{item.sentAt ? ` · sent ${formatDateTime(String(item.sentAt))}` : ''}</p>{item.lastError && <p className="mt-1 text-xs text-destructive">{item.lastError}</p>}</div>
-                  <span className="rounded-sm border border-border px-2 py-1 text-xs text-muted-foreground">{item.status} · {item.attempts} attempts</span>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  Filter status
+                  <select aria-label="Filter notifications by status" className="rounded-sm border border-border bg-background px-3 py-2 text-foreground" value={notificationStatusFilter} onChange={(event) => setNotificationStatusFilter(event.target.value)}>
+                    <option value="all">All statuses</option>
+                    {['queued', 'processing', 'sent', 'failed', 'skipped', 'delivery_unknown'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
+                  </select>
+                </label>
+                <Button type="button" variant="outlineGold" size="sm" onClick={() => void loadNotifications()}>Refresh queue</Button>
+              </div>
+              <div className="mt-2 divide-y divide-border">
+                {notificationRows.filter((item) => notificationStatusFilter === 'all' || item.status === notificationStatusFilter).map((item) => <div key={item.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{item.template.replaceAll('_', ' ')}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{item.channel} · queued {formatDateTime(String(item.createdAt))}{item.sentAt ? ` · sent ${formatDateTime(String(item.sentAt))}` : ''}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Reference: <span className="font-mono">{item.id}</span></p>
+                    {item.lastError && <p className="mt-1 max-w-2xl break-words text-xs text-destructive">{item.lastError}</p>}
+                    {item.status === 'delivery_unknown' && can('notifications.manage') && <div className="mt-3 flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outlineGold" disabled={notificationBusy} onClick={() => void reconcileNotification(item.id, 'confirmed_delivered')}>Confirm delivered</Button>
+                      <Button type="button" size="sm" variant="outline" disabled={notificationBusy || item.attempts >= 5} onClick={() => void reconcileNotification(item.id, 'confirmed_not_accepted')}>Confirm not accepted & requeue</Button>
+                    </div>}
+                  </div>
+                  <span className="shrink-0 rounded-sm border border-border px-2 py-1 text-xs text-muted-foreground">{item.status.replaceAll('_', ' ')} · {item.attempts} attempts</span>
                 </div>)}
-                {notificationRows.length === 0 && <p className="py-5 text-sm text-muted-foreground">No notification records are queued or recorded yet.</p>}
+                {notificationRows.filter((item) => notificationStatusFilter === 'all' || item.status === notificationStatusFilter).length === 0 && <p className="py-5 text-sm text-muted-foreground">No notifications match this status filter.</p>}
               </div>
             </section>
           )}
