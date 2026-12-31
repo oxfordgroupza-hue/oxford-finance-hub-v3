@@ -806,3 +806,12 @@ Required follow-up:
 2. Add coverage proving that the provider decision is set on the initial `Provider decision received` transition and that the audit event records the preserved value.
 3. Obtain actionable Cloudflare build and GitHub Actions logs before classifying either failure as an application defect.
 4. Do not deploy or merge based on source inspection alone.
+
+
+## 31 December 2026 — provider decision regression correction
+
+- Added pure domain helper `resolveProviderDecision` in `src/lib/domain.ts` and routed `updateApplicationStatus` through it in `src/lib/office-actions.ts`.
+- Added unit cases in `src/lib/application-status-transitions.test.ts` covering retention of approved, declined and withdrawn outcomes on closure; missing replacement input; recording a new outcome at the provider-decision stage; and not creating an outcome during earlier operational stages.
+- Source files were fetched again after the changes. The helper exists, the office action uses it, and the previous inline decision expression is absent.
+- These are source-level test additions only. The test suite has not been executed. They do not yet exercise the database transaction, notification queue or persisted audit-event payload; integration coverage for those effects remains outstanding.
+- The earlier statement that no provider-decision regression test existed is superseded by these additions. Build/test execution and CI diagnostics remain release gates.
