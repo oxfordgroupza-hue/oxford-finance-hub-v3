@@ -766,3 +766,28 @@ Required correction:
 4. Do not run the existing seed command or change any database until its connection target and guardrails have been implemented and verified.
 5. Inventory and retire the unused `src/types/netlify-identity.d.ts` declaration and `@netlify/identity` dependency only after confirming no runtime or type references remain.
 
+
+
+## 31 December 2026 — targeted source reinspection
+
+This note records a targeted reinspection of the active Cloudflare runtime boundary and the current partner-administration entry points. It is source evidence only; no build, test, database operation or deployment was performed in this pass.
+
+### Cloudflare database resolution — F-030
+
+- src/lib/auth.ts uses a literal dynamic import of ../../db/index for authentication database operations.
+- src/lib/partner-actions.ts, src/lib/admin-actions.ts and src/lib/office-actions.ts import the database through ../../db.
+- The Cloudflare Vite resolver explicitly handles both ../../db and ../../db/index. Its server branch targets db/cloudflare.ts and its client branch targets src/lib/db-client-stub.ts. The source forms inspected therefore match the resolver's two explicit patterns.
+- db/index.ts still imports drizzle-orm/netlify-db. The package manifest still declares @netlify/database, @netlify/identity and @netlify/vite-plugin-tanstack-start. The latter is not imported by the default Cloudflare Vite config, but remains installed as a development dependency.
+- src/types/netlify-identity.d.ts remains in the tree. Its declarations describe window.netlifyIdentity. A complete, authoritative reference inventory has not yet been established; GitHub code-search returned no matches, but its index completeness was not established. Do not remove the declaration or identity package solely on that search result.
+- No generated Cloudflare Worker bundle was available in this source inspection. The absence of the Netlify adapter from the built runtime remains unverified.
+
+### Office-created partner onboarding — F-027
+
+- src/lib/partner-actions.ts currently exports partner workspace retrieval, registration decision, and supporting-document permission operations. It has no office action to create a partner organisation, branch, membership or first administrator.
+- src/lib/office-actions.ts exposes the office workspace and application/case operations; the inspected partner list is read-only registration data.
+- src/lib/admin-actions.ts manages users, role assignments, custom roles, permission overrides and suspensions. It does not create a partner organisation or bind an invited first administrator to one.
+- The current approval path still requires a registration linked to an existing signed-in applicant account. It cannot satisfy the requested office-created partner organisation and first-admin invitation workflow.
+
+### Verification boundary
+
+This reinspection confirms the source-level gaps and the exact Cloudflare resolver patterns, but it does not establish successful resolution, build output, runtime database connectivity or end-to-end behaviour. The next safe technical gate remains a successful local/CI Cloudflare build plus a bundle assertion that the Worker contains the Hyperdrive adapter and excludes drizzle-orm/netlify-db, followed by isolated Preview smoke tests. No production database or deployment was touched.
